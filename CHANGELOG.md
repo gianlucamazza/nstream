@@ -7,6 +7,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.49.0] — 2026-12-01
+
 ### Added
 
 - Control local mpv playback from `--json`: `--pause`, `--resume`, `--seek`, `--volume`,
