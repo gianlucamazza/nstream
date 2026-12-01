@@ -7,6 +7,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+
+- The session owner's control plane (ADR 0064): `python -m nstream.sessiond` with a
+  private Unix socket (0600 in a 0700 directory, peer uid checked), a versioned
+  handshake, a revisioned session table, event subscription, on-demand start under a
+  lock and idle exit. No session is owned by it yet and no front-end starts it;
+  `--doctor` reports whether it runs (`session_owner`).
+
 ## [1.49.1] — 2026-12-02
 
 ### Fixed

@@ -91,6 +91,26 @@ def test_domain_does_not_import_the_tui():
 _BOTTOM = {"util", "log", "notices", "languages", "srt", "providers"}
 
 
+# The session owner (ADR 0064): the wire format and the client are foundation that every
+# front-end may import; the daemon is orchestration and is only ever started as a module.
+_OWNER_TIERS = {
+    "session_proto": {"util"},
+    "session_client": {"session_proto", "util", "log"},
+}
+
+
+def test_session_owner_layers_stay_foundation():
+    graph = _graph()
+    for name, allowed in _OWNER_TIERS.items():
+        own = {e.split(".")[1] for e in graph[f"nstream.{name}"] if e.startswith("nstream.")}
+        assert own <= allowed, (name, own - allowed)
+    for module, edges in graph.items():
+        if module != "nstream.sessiond":
+            assert "nstream.sessiond" not in edges, (
+                f"{module}: the owner is a process, not a library"
+            )
+
+
 def test_bottom_tier_imports_only_the_bottom_tier():
     graph = _graph()
     for name in _BOTTOM:

@@ -7,7 +7,7 @@ import shutil
 import stat
 import sys
 
-from . import __version__, bridge, log, mirror, remux
+from . import __version__, bridge, log, mirror, remux, session_client
 from .config import ConfigError, config_path, load
 
 
@@ -48,6 +48,9 @@ def inspect() -> dict:
         live_check["detail"] = "requisiti locali presenti; sorgente e TV non verificate"
     checks.append(live_check)
     checks.append({"name": "config", "required": True, "status": status})
+    # The session owner starts on demand and exits when idle (ADR 0064): not running is
+    # normal, so it is a fact of the report, not a check. Read without starting one.
+    owner = session_client.peek()
     return {
         "ok": all(c["status"] == "ok" for c in checks if c["required"]),
         "action": "doctor",
@@ -55,6 +58,9 @@ def inspect() -> dict:
         "python": sys.version.split()[0],
         "checks": checks,
         "session": os.environ.get("XDG_SESSION_TYPE", "unknown"),
+        "session_owner": {"running": True, "sessions": len(owner["sessions"])}
+        if owner
+        else {"running": False},
         "p2p_privacy": "interface detection is heuristic; routing and leak protection unverified",
         "network_tested": False,
         "playback_tested": False,
@@ -70,5 +76,11 @@ def run(*, json_mode: bool = False) -> int:
         for check in report["checks"]:
             detail = f" ({check['detail']})" if check.get("detail") else ""
             print(f"{check['name']}: {check['status']}{detail}")
+        owner = report["session_owner"]
+        print(
+            f"session owner: attivo ({owner['sessions']} sessioni)"
+            if owner["running"]
+            else "session owner: a riposo (parte a richiesta)"
+        )
         print("Rete, protezione VPN e riproduzione non verificate.")
     return 0 if report["ok"] else 1

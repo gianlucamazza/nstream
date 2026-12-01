@@ -10,6 +10,7 @@ because it owns independent stores. Domains below are logical clusters (not impo
 ```
 src/nstream/
 ├── orchestration    cli · cli_args · headless · headless_play · desktop · launcher · application · handoff · series · settings · doctor
+│                    · sessiond (session owner process, ADR 0064)
 ├── selection        stream_select · availability · quality · tracks · sources · debrid · engine
 ├── cast             cast_flow · cast_vet · cast_delivery · sessions · cast_control · caster
 │                    · remux · live · mirror · bridge · serve · urlproxy · discovery
@@ -18,6 +19,7 @@ src/nstream/
 ├── playback         playback · player · local_control · media_identity · labels · picker · preview · ui · tui_output · tui_cast · explain
 ├── discovery/API    api · addons · net
 └── foundation       config · types · state/ · log · util · languages · providers · notices
+                     · session_proto · session_client (owner socket: wire format, client)
 ```
 
 Also: `__main__.py` (module entry), `nstream.lua` (mpv next-episode overlay).
@@ -35,6 +37,10 @@ Also: `__main__.py` (module entry), `nstream.lua` (mpv next-episode overlay).
   (renders a `stream_select.StreamMenu`), `caster.resolve_device(confirm=, picker=)`,
   `caster.cast(choose_lang=)`. Domain modules never import `picker`/`labels`
   (`tests/test_architecture.py`, no exceptions left)
+- Session owner (ADR 0064): `python -m nstream.sessiond` is a process, never imported;
+  `session_client.connect` reaches or starts it. `session_proto` is the private wire format
+  (`$XDG_RUNTIME_DIR/nstream/control.sock`, 0600 in a 0700 dir, peer uid checked). Sessions
+  move into it step by step; until then no front-end starts it.
 - Terminal ownership: `tui_output` stays below frontend code and imports only foundation modules;
   domains publish presentation updates through `ui`. `tui_cast` is frontend orchestration, never
   imported by delivery domains. `util.cancel_scope` provides cooperative startup cancellation.
