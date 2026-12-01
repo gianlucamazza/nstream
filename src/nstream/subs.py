@@ -102,6 +102,24 @@ def embedded_pick(tr: tracks.Tracks, langs: list[str]) -> tuple[int, str] | None
     return None
 
 
+def wanted_embedded(
+    cfg: Config, opts: PlayOpts, url: str, safety_sub_lang: str | None
+) -> tuple[int, str] | None:
+    """The release's own text subtitle to use (ADR 0042), or None: only when subtitles are
+    wanted automatically (the safety net, or `--subs` without the interactive menu) and the
+    file carries a full text track in a wanted language. One rule for the cast and for
+    local mpv. The probe is the memoized one the vetting already ran."""
+    if safety_sub_lang:
+        langs = [safety_sub_lang]
+    elif opts.sub_mode and opts.sub_mode != "menu":
+        langs = [opts.sub_lang] if opts.sub_lang else list(cfg.subtitle_langs)
+    else:
+        return None
+    if not url:
+        return None
+    return embedded_pick(tracks.probe_tracks(url), langs)
+
+
 def stream_filename(stream: Stream) -> str | None:
     """The release filename Torrentio exposes in behaviorHints — the `filename` extra of
     a subtitles hash query (improves matching per the OpenSubtitles guidance)."""

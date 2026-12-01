@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import log, media_identity, player, subs
+from . import log, media_identity, notices, player, subs
 from .config import Config, PlayOpts
 from .playback import PlaybackOutcome, require_started
 from .state import playback_session
@@ -53,7 +53,23 @@ def play_local(
     started = time.monotonic()
     aid: int | None = None
     sid: int | str | None = None
-    if request.auto or choose_tracks is None:  # no frontend menu → the automatic policy
+    embedded = (
+        subs.wanted_embedded(
+            cfg, request.opts, request.stream.get("url") or "", request.safety_sub_lang
+        )
+        if request.auto or choose_tracks is None
+        else None
+    )
+    if embedded is not None:
+        # The release's own track, selected explicitly (ADR 0042, as the cast does). mpv's
+        # autoselect cannot be trusted with it: under `--slang=ita,eng` and
+        # `--subs-with-matching-audio=no`, English audio counts as "already my language"
+        # and the Italian track stays off. mpv numbers subtitle tracks from 1.
+        sid = embedded[0] + 1
+        pick = subs.SubsPick(match="embedded", lang=embedded[1])
+        subs.report_embedded(embedded[1])
+        notices.emit(f"sottotitoli {embedded[1]} dal file", row="subs")
+    elif request.auto or choose_tracks is None:  # no frontend menu → the automatic policy
         pick = acquire_subs(
             cfg,
             request.typ,

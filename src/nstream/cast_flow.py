@@ -221,17 +221,8 @@ def _needs_rewrap(cfg: Config, stream: Stream) -> bool:
 def _embedded_for(
     cfg: Config, opts: PlayOpts, chosen: Stream, safety_sub_lang: str | None
 ) -> tuple[int, str] | None:
-    """The embedded text subtitle to deliver as a live rendition (ADR 0042), or None: only
-    when subtitles are wanted automatically (the safety net, or `--subs` without the
-    interactive menu) and the release carries a full text track in a wanted language. The
-    probe is the memoized one the vetting already ran."""
-    if safety_sub_lang:
-        langs = [safety_sub_lang]
-    elif opts.sub_mode and opts.sub_mode != "menu":
-        langs = [opts.sub_lang] if opts.sub_lang else list(cfg.subtitle_langs)
-    else:
-        return None
-    return subs.embedded_pick(tracks.probe_tracks(chosen["url"]), langs)
+    """The embedded text subtitle to deliver as a live rendition (`subs.wanted_embedded`)."""
+    return subs.wanted_embedded(cfg, opts, chosen["url"], safety_sub_lang)
 
 
 def _handoff_start(cfg: Config, device: str, video_id: str, start: float | None) -> float | None:

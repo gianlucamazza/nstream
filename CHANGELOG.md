@@ -7,6 +7,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+
+- Show the release's own subtitle track in local mpv as the cast does. With English-only
+  audio and an Italian track in the file, mpv left it off: under `--slang=ita,eng` and
+  `--subs-with-matching-audio=no` English audio counts as "already my language". The
+  track is now selected explicitly (`--sid`) and nothing is downloaded when it exists.
+
 ## [1.50.2] — 2026-12-02
 
 ### Changed
