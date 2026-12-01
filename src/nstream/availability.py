@@ -12,6 +12,7 @@ Public: `source_key`, `prune_dead`, `probe_stream`, `probe_url`, `drop_unusable`
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import Context, copy_context
 from dataclasses import dataclass
 
 from . import log, net, notices, quality, state, tracks, util
@@ -115,12 +116,18 @@ def drop_streams(results: list[Stream], bad: list[Stream]) -> list[Stream]:
     return results
 
 
+def _probe_in(context: Context, stream: Stream) -> net.Probe:
+    return context.run(probe_stream, stream)
+
+
 def drop_unusable(results: list[Stream], targets: list[Stream]) -> list[Stream]:
     """Probe `targets` concurrently; demote and drop any unusable from `results`."""
     if not targets:
         return results
     with ThreadPoolExecutor(max_workers=min(len(targets), VERIFY_CAP)) as ex:
-        verdicts = list(ex.map(probe_stream, targets))
+        # One context copy per probe: a Context cannot be entered by two threads at once.
+        futures = [ex.submit(_probe_in, copy_context(), target) for target in targets]
+        verdicts = [future.result() for future in futures]
     unusable = []
     for s, probe in zip(targets, verdicts, strict=True):
         if not probe.usable:

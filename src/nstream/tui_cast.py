@@ -13,7 +13,6 @@ import threading
 import time
 import tty
 from collections.abc import Callable
-from contextvars import copy_context
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -129,11 +128,8 @@ class CastTask:
         self.mirror = False
         self.stopping = False
         self.reported = False
-        self.thread = threading.Thread(
-            target=copy_context().run,
-            args=(self._watch_remote if remote else self._work,),
-            daemon=True,
-            name="tui-cast",
+        self.thread = util.context_thread(
+            self._watch_remote if remote else self._work, name="tui-cast"
         )
 
     def _watch_remote(self) -> None:
@@ -287,7 +283,7 @@ class CastTask:
                 finally:
                     self.command_lock.release()
 
-        threading.Thread(target=run, name="cast-control", daemon=True).start()
+        util.context_thread(run, name="cast-control").start()
         return True
 
     def poll(self) -> None:
@@ -304,7 +300,7 @@ class CastTask:
                 finally:
                     self.poll_lock.release()
 
-        threading.Thread(target=refresh, name="cast-status", daemon=True).start()
+        util.context_thread(refresh, name="cast-status").start()
 
     def refresh(self) -> None:
         if self.mirror or time.monotonic() - self.last_poll < 3:

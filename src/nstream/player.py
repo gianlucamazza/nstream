@@ -17,7 +17,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from collections.abc import Iterator
 from importlib import resources
@@ -413,20 +412,17 @@ def play(
             raise PlaybackError("player_missing", "mpv non trovato — installa mpv") from None
         metadata, ready = playback_session.local_context.get()
         registration: dict = {}
-        tracker = threading.Thread(
-            target=_track_position,
-            args=(sock_path, holder, proc, metadata, ready, registration)
-            if metadata
-            else (sock_path, holder, proc),
-            daemon=True,
+        tracker = util.context_thread(
+            _track_position,
+            *(
+                (sock_path, holder, proc, metadata, ready, registration)
+                if metadata
+                else (sock_path, holder, proc)
+            ),
         )
         tracker.start()
         if cast_enabled and metadata:
-            threading.Thread(
-                target=_watch_transfer,
-                args=(sock_path, signal_path, registration, proc),
-                daemon=True,
-            ).start()
+            util.context_thread(_watch_transfer, sock_path, signal_path, registration, proc).start()
         try:
             rc = proc.wait()
         except BaseException:

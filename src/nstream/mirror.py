@@ -29,7 +29,6 @@ import os
 import shutil
 import subprocess
 import tempfile
-import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -391,9 +390,7 @@ def cast_via_mirror(
 
         # Interactive: track position over IPC and block until mpv exits.
         holder = {"position": 0.0, "duration": 0.0}
-        tracker = threading.Thread(
-            target=player._track_position, args=(sock_path, holder, proc), daemon=True
-        )
+        tracker = util.context_thread(player._track_position, sock_path, holder, proc)
         tracker.start()
         try:
             if on_event is None:

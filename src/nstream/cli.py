@@ -8,9 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
-import threading
 from collections.abc import Callable
-from contextvars import copy_context
 from dataclasses import replace
 from typing import cast as typecast
 
@@ -161,9 +159,7 @@ def _play_video(
             except BaseException as e:  # noqa: BLE001 — re-raised in the main thread
                 fetch_err.append(e)
 
-        th = threading.Thread(
-            target=copy_context().run, args=(_fetch_streams,), name="streams-fetch", daemon=True
-        )
+        th = util.context_thread(_fetch_streams, name="streams-fetch")
         th.start()
         device = _resolve_cast_device(cfg, opts)
         th.join()

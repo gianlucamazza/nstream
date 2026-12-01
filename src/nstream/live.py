@@ -571,7 +571,7 @@ class Producer:
                 self.tick()
                 time.sleep(interval if self._pending is None else 0.0)
 
-        t = threading.Thread(target=loop, name="nstream-live-pacing", daemon=True)
+        t = util.context_thread(loop, name="nstream-live-pacing")
         t.start()
         return t
 
@@ -683,7 +683,7 @@ class Aligner:
                     self.tick()
                 time.sleep(interval)
 
-        t = threading.Thread(target=loop, name="nstream-live-align", daemon=True)
+        t = util.context_thread(loop, name="nstream-live-align")
         t.start()
         return t
 

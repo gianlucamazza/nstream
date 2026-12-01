@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from . import jobio
 from .providers import DEBRID_PROVIDERS
 
 # Debrid token carriers to redact. Provider `key=token` (Torrentio config / URLs), the
@@ -67,7 +68,12 @@ def emit_json(obj: dict) -> None:
     bag = notices.collected()
     if bag is not None and "notices" not in obj and "event" not in obj:
         obj = {**obj, "notices": bag}
-    sys.stdout.write(json.dumps(public_value(obj), ensure_ascii=False) + "\n")
+    scrubbed = public_value(obj)
+    sink = jobio.current()
+    if sink is not None:  # a routed job (ADR 0064): its client prints the object
+        sink.json(scrubbed)
+        return
+    sys.stdout.write(json.dumps(scrubbed, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 
 

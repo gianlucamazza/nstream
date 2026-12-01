@@ -7,6 +7,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Changed
+
+- A job's output is routable (ADR 0064, first stage of moving sessions into the owner):
+  JSON and stderr lines go to a context-bound sink when one is bound (`jobio`), notice
+  capture and presentation are per context, and job threads start through
+  `util.context_thread` so routing, panel, notices and cancellation follow the work.
+  Nothing binds a sink yet: output is unchanged.
+
 ## [1.50.0] — 2026-12-02
 
 ### Added

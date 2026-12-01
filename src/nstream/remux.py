@@ -34,7 +34,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.parse
 from collections.abc import Callable
@@ -1582,7 +1581,7 @@ def cast_live(
             and isinstance(pos, int | float) and pos >= duration * _NEAR_END
         ):  # fmt: skip
             near_end_fired = True
-            threading.Thread(target=on_near_end, name="nstream-prefetch", daemon=True).start()
+            util.context_thread(on_near_end, name="nstream-prefetch").start()
         if on_event is None:
             return
         ev = dict(ev)

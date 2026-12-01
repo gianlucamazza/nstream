@@ -764,7 +764,7 @@ def _catt_inprocess_play(Device, ident: dict[str, str], url: str, load: dict) ->
             if restore is not None:
                 restore()
 
-    worker = threading.Thread(target=run, name="nstream-catt-lib", daemon=True)
+    worker = util.context_thread(run, name="nstream-catt-lib")
     worker.start()
     worker.join(util.CATT_LIB_LOAD_TIMEOUT)
     if worker.is_alive():

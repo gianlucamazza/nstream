@@ -88,7 +88,7 @@ def test_domain_does_not_import_the_tui():
 
 
 # Bottom tier: imported by everything, so it may depend only on itself (and the stdlib).
-_BOTTOM = {"util", "log", "notices", "languages", "srt", "providers"}
+_BOTTOM = {"util", "log", "notices", "languages", "srt", "providers", "jobio"}
 
 
 # The session owner (ADR 0064): the wire format and the client are foundation that every
@@ -109,6 +109,27 @@ def test_session_owner_layers_stay_foundation():
             assert "nstream.sessiond" not in edges, (
                 f"{module}: the owner is a process, not a library"
             )
+
+
+# Threads that serve the whole process (servers, discovery, the addon worker pool whose
+# TASKS carry a context) or that bind what they need explicitly. Every other thread does
+# work for a job and must start through `util.context_thread`, or the job's output
+# routing, panel, notices and cancellation are silently dropped (ADR 0064).
+_PROCESS_THREADS = {
+    "util", "discovery", "addons", "net", "urlproxy", "serve", "desktop", "tui_output",
+    "launcher", "sessiond",
+}  # fmt: skip
+
+
+def test_job_threads_carry_their_context():
+    for path in SOURCE.rglob("*.py"):
+        if path.name in {"_bench.py", "_subalign_remote.py", "_catt_load.py"}:
+            continue
+        if path.stem in _PROCESS_THREADS:
+            continue
+        assert "threading.Thread(" not in path.read_text(), (
+            f"{path.name}: start job work with util.context_thread"
+        )
 
 
 def test_bottom_tier_imports_only_the_bottom_tier():

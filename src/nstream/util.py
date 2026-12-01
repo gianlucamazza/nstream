@@ -45,6 +45,16 @@ def cancel_scope(requested: Callable[[], bool]):
         _cancel.reset(token)
 
 
+def context_thread(target: Callable, *args, name: str | None = None) -> threading.Thread:
+    """A daemon thread that runs `target` in a COPY of the caller's context, so what the
+    caller bound for its job — output routing, the panel, notice capture, cancellation,
+    the request deadline — follows the work. A bare `threading.Thread` starts from an empty
+    context and silently drops all of it (ADR 0064). Not started: the caller starts it."""
+    return threading.Thread(
+        target=contextvars.copy_context().run, args=(target, *args), name=name, daemon=True
+    )
+
+
 def cancellation_active() -> bool:
     return _cancel.get() is not None
 
