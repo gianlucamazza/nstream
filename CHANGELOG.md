@@ -7,6 +7,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.50.0] — 2026-12-02
+
 ### Added
 
 - The session owner's control plane (ADR 0064): `python -m nstream.sessiond` with a
