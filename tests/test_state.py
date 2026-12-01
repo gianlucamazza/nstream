@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import stat
 
+import pytest
+
 from nstream import state, util
 from nstream.config import Config
 from nstream.types import Meta
@@ -22,11 +24,46 @@ def test_corrupt_history_preserved_before_write():
     assert state.load_history(CFG)["tt1"]["position"] == 10
 
 
-def test_contended_history_write_is_bounded():
+def test_contended_history_write_is_bounded_and_reported(monkeypatch):
+    """A writer that never gets the lock gives up within the bound and SAYS so: the drop
+    used to be indistinguishable from a successful save."""
+    monkeypatch.setattr(util, "STATE_LOCK_TIMEOUT", 0.05)
+    said: list[str] = []
+    monkeypatch.setattr(util._log, "warning", lambda msg, *a: said.append(msg % a))
     path = state.history.state_path()
     with util.file_lock(path):
         state.save_entry(CFG, state.make_entry("tt1", "A", "movie", 10, 100))
     assert state.load_history(CFG) == {}
+    assert said == ["stato occupato: aggiornamento save_entry non applicato"]
+
+
+def test_history_write_waits_out_a_briefly_held_lock():
+    """Another process holding the lock across a slow fsync (hundreds of ms under I/O
+    load) must not cost the save: the old 0.1 s bound dropped it."""
+    import threading
+    import time
+
+    path = state.history.state_path()
+    held = threading.Event()
+
+    def hold() -> None:
+        with util.file_lock(path):
+            held.set()
+            time.sleep(0.3)
+
+    t = threading.Thread(target=hold)
+    t.start()
+    held.wait(2)
+    state.save_entry(CFG, state.make_entry("tt1", "A", "movie", 10, 100))
+    t.join()
+    assert state.load_history(CFG)["tt1"]["position"] == 10
+
+
+def test_lock_busy_is_distinct_from_io_failure(tmp_path):
+    path = tmp_path / "x.json"
+    with util.file_lock(path), pytest.raises(util.LockBusy), util.file_lock(path, timeout=0.02):
+        pass
+    assert issubclass(util.LockBusy, TimeoutError)
 
 
 def test_make_entry_movie():
@@ -299,9 +336,6 @@ def test_update_from_receiver_title_mismatch_clears(tmp_path, monkeypatch):
     assert ok is False
     assert util.RunState(state.CAST_SESSION).read() is None
     assert state.load_history(CFG) == {}
-
-
-import pytest  # noqa: E402
 
 
 @pytest.mark.parametrize(

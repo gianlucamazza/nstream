@@ -14,6 +14,7 @@ import contextvars
 import fcntl
 import functools
 import json
+import logging
 import os
 import random
 import re
@@ -54,9 +55,21 @@ def check_cancelled() -> None:
         raise KeyboardInterrupt
 
 
+class LockBusy(TimeoutError):
+    """Another process held a state lock for the whole wait — not an I/O failure."""
+
+
+# Bound of a state update's wait for its lock. Holders keep it for one small atomic write,
+# but that write's fsync takes hundreds of ms under I/O load: 0.1 s dropped real saves.
+STATE_LOCK_TIMEOUT = 1.0
+
+_log = logging.getLogger("nstream.util")
+
+
 @contextlib.contextmanager
 def file_lock(path: Path, *, timeout: float = 0.1):
-    """Serialize updates without making playback wait indefinitely for another process."""
+    """Serialize updates without making playback wait indefinitely for another process.
+    Raises `LockBusy` when the lock stays held for `timeout`."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(
         path.with_name(f".{path.stem}.lock"), os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600
@@ -69,7 +82,7 @@ def file_lock(path: Path, *, timeout: float = 0.1):
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("state lock busy") from None
+                    raise LockBusy("state lock busy") from None
                 time.sleep(0.005)
         yield
     finally:
@@ -77,18 +90,29 @@ def file_lock(path: Path, *, timeout: float = 0.1):
 
 
 def state_update(path_fn: Callable[[], Path], fallback=None):
-    """Best-effort locked read/modify/write; never run an update without the lock."""
+    """Best-effort locked read/modify/write; never run an update without the lock. An
+    update that is not applied returns `fallback` and is logged by name: a busy lock (the
+    bounded wait ran out) is told apart from an I/O failure."""
 
     def decorate[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
+        name = getattr(fn, "__name__", "update")
+
         @functools.wraps(fn)
         def update(*args: P.args, **kwargs: P.kwargs) -> R:
             try:
                 path = path_fn()
-                with file_lock(path):
+                with file_lock(path, timeout=STATE_LOCK_TIMEOUT):
                     if path.is_symlink():
                         return cast(R, fallback)
                     return fn(*args, **kwargs)
-            except OSError:
+            except LockBusy:
+                _log.warning("stato occupato: aggiornamento %s non applicato", name)
+                return cast(R, fallback)
+            except OSError as e:
+                _log.warning(
+                    "stato non scrivibile (%s): aggiornamento %s non applicato",
+                    type(e).__name__, name,
+                )  # fmt: skip
                 return cast(R, fallback)
 
         return update

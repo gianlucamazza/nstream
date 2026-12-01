@@ -502,7 +502,8 @@ def test_cast_load_survives_read_timeout(monkeypatch):
     assert kinds[0] == "started" and kinds[-1] == "ended"
     # The post-timeout position must have been observed (old bug ended at the first tick).
     assert any(e["kind"] == "playing" and e["position"] == 50.0 for e in events)
-    assert events[-1]["position"] == 50.0
+    # The end carries no position: it is the last sample plus the time played since.
+    assert 50.2 <= events[-1]["position"] <= 51.0
 
 
 def test_cast_load_pre_start_deadline_yields_startup_failed(monkeypatch):
@@ -662,3 +663,40 @@ def test_cached_snapshot_unavailable_does_not_spawn(monkeypatch):
     monkeypatch.setattr(bridge, "_connect", lambda: None)
     monkeypatch.setattr(bridge, "ensure_daemon", lambda *a: pytest.fail("must not start daemon"))
     assert bridge.peek_snapshot() is None
+
+
+def test_playhead_estimates_between_receiver_samples():
+    """A MEDIA_STATUS position is a sample: the receiver pushes one on a state change only.
+    2026-12-01: a cast ending ~34 minutes in was saved at 18:50, the last state change."""
+    head = bridge._Playhead()
+    head.sample("PLAYING", 1130.0, now=100.0)
+    assert head.at(now=100.0) == 1130.0
+    assert head.at(now=1000.0) == 2030.0  # playing: the clock runs
+    head.sample("PAUSED", 0.0, now=1000.0)  # a pause without a position freezes it there
+    assert head.at(now=5000.0) == 2030.0
+    head.sample("PLAYING", 2040.0, now=5000.0)
+    head.sample("BUFFERING", 2050.0, now=5010.0)
+    assert head.at(now=5100.0) == 2050.0  # buffering does not advance
+    head.sample("PLAYING", 2050.0, now=5100.0)
+    assert head.at(now=9999.0, limit=2685.5) == 2685.5  # never past the known duration
+
+
+def test_ended_position_is_estimated_not_the_last_sample(monkeypatch):
+    frames = [
+        {"id": 1, "action": "media-load", "ok": True, "data": {"loaded": True}},
+        {"type": "media-status", "data": {"state": "PLAYING", "position": 50.0, "duration": 100.0}},
+    ]
+    server = _fake_daemon(monkeypatch, frames)
+    events = []
+
+    def finish():
+        time.sleep(0.4)
+        end = {"type": "media-status", "data": {"state": "IDLE", "endReason": "finished"}}
+        server.sendall((json.dumps(end) + "\n").encode())
+
+    threading.Thread(target=finish, daemon=True).start()
+    try:
+        events = list(bridge.cast_load("ip", "http://x", follow=True, title="Dune"))
+    finally:
+        server.close()
+    assert events[-1]["kind"] == "ended" and 50.3 <= events[-1]["position"] <= 51.0

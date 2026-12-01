@@ -7,6 +7,19 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+
+- ADR 0064: a per-user session owner process, so the plugin, the TUI and `--json` share
+  one session. Decision and staged backlog only; no behaviour change yet.
+
+### Fixed
+
+- Estimate the cast position between receiver samples (the receiver reports one on a
+  state change only): a cast that ended without a position of its own saved the last
+  state change instead of where it stopped.
+- Wait up to one second for a state lock instead of 0.1 s, and log by name every state
+  update that is not applied, telling a busy lock from an I/O failure.
+
 ## [1.48.3] — 2026-12-01
 
 ### Fixed

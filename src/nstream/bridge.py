@@ -371,7 +371,12 @@ def cast_load(
 
         started = False
         last_state = ""
-        pos = dur = 0.0
+        dur = 0.0
+        head = _Playhead()
+
+        def pos() -> float:
+            return round(head.at(now=time.monotonic(), limit=dur), 1)
+
         title = str(meta.get("title") or "")
         deadline = time.monotonic() + _LOAD_TIMEOUT
         for msg in _messages(sock):
@@ -414,7 +419,7 @@ def cast_load(
                 if started:
                     yield {
                         "kind": "disconnected",
-                        "position": round(pos, 1),
+                        "position": pos(),
                         "duration": round(dur, 1),
                         "end_reason": "disconnected",
                     }
@@ -427,7 +432,7 @@ def cast_load(
                 if started:
                     yield {
                         "kind": "disconnected" if reason == "disconnected" else "ended",
-                        "position": round(end_pos or pos, 1),
+                        "position": round(end_pos, 1) if end_pos else pos(),
                         "duration": round(end_dur or dur, 1),
                         "end_reason": reason,
                     }
@@ -449,8 +454,7 @@ def cast_load(
 
             state, p, du, t = _progress(block)
             tracks = _active_tracks(block)
-            if p:
-                pos = p
+            head.sample(state, p, now=time.monotonic())
             if du:
                 dur = du
             if t:
@@ -468,15 +472,15 @@ def cast_load(
                     return
             elif started and state and state != last_state:
                 if state == "PAUSED":
-                    yield {"kind": "paused", "position": round(pos, 1), "tracks": tracks}
+                    yield {"kind": "paused", "position": pos(), "tracks": tracks}
                 elif state == "PLAYING":
                     yield {
-                        "kind": "playing", "position": round(pos, 1),
+                        "kind": "playing", "position": pos(),
                         "duration": round(dur, 1), "tracks": tracks,
                     }  # fmt: skip
             elif started and follow and state == "PLAYING":
                 yield {
-                    "kind": "playing", "position": round(pos, 1),
+                    "kind": "playing", "position": pos(),
                     "duration": round(dur, 1), "tracks": tracks,
                 }  # fmt: skip
             last_state = state or last_state
@@ -487,7 +491,7 @@ def cast_load(
         # "ended" — a fake ended would make the caller tear the served file down under a
         # still-playing TV and make the --follow JSONL lie.
         if started:
-            yield {"kind": "disconnected", "position": round(pos, 1), "duration": round(dur, 1)}
+            yield {"kind": "disconnected", "position": pos(), "duration": round(dur, 1)}
         else:
             # LOAD ack is not a player state (ADR 0044): the DMR can fetch the playlist
             # and refuse the media. Fire-and-return must not invent `started`.
@@ -499,6 +503,29 @@ def cast_load(
     finally:
         with contextlib.suppress(OSError):
             sock.close()
+
+
+class _Playhead:
+    """Where playback is NOW, from the receiver's last sample. A MEDIA_STATUS `currentTime`
+    is a snapshot: the receiver pushes one on a state change, and castbridge does not poll,
+    so minutes pass between samples. A sender estimates in between — the clock runs only
+    while PLAYING. Without it an end with no position of its own reported the last state
+    change (2026-12-01: 18:50 saved for a cast that ended ~34 minutes in)."""
+
+    def __init__(self) -> None:
+        self.pos = 0.0
+        self.since = 0.0
+        self.playing = False
+
+    def sample(self, state: str, position: float, *, now: float) -> None:
+        self.pos = position if position else self.at(now=now)
+        self.since = now
+        if state:
+            self.playing = state == "PLAYING"
+
+    def at(self, *, now: float, limit: float = 0.0) -> float:
+        pos = self.pos + (max(0.0, now - self.since) if self.playing else 0.0)
+        return min(pos, limit) if limit > 0 else pos
 
 
 def _media_block(msg: dict) -> dict | None:

@@ -94,6 +94,7 @@ fixtures may live under `NNNN-phase*/` next to the ADR (pattern: ADR 0020).
 | [0061](0061-reconcile-detached-cast-completion.md) | Reconcile detached cast completion from bound daemon snapshots | Accepted | 2026-11-15 |
 | [0062](0062-hevc-cast-mp4-instead-of-mpegts.md) | Keep HEVC out of Cast HLS MPEG-TS | Accepted | 2026-11-15 |
 | [0063](0063-recover-truncated-live-production.md) | Recover a truncated live production instead of ending the cast | Proposed | 2026-12-01 |
+| [0064](0064-session-owner-process.md) | A per-user session owner process | Accepted | 2026-12-01 |
 
 New ADR: copy [`0000-template.md`](0000-template.md), take the next number, add a row above,
 and update [docs/roadmap.md](../roadmap.md) if Status is Proposed.
