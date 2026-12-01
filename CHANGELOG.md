@@ -7,6 +7,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+
+- `--seek-by` stops five seconds before the end instead of on it: a relative jump past
+  the end finished the media.
+
 ## [1.49.0] — 2026-12-01
 
 ### Added

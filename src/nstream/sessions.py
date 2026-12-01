@@ -129,19 +129,26 @@ def control(session: Session, cmd: str, value: float = 0.0) -> bool:
     return bool(res and res.returncode == 0)
 
 
+# A relative jump never lands on the very end: that would finish the media instead of
+# leaving the viewer just before it.
+_END_MARGIN_S = 5.0
+
+
 def seek_by(session: Session, delta: float) -> tuple[bool, float]:
     """Relative seek, resolved where the position is known: (ok, target seconds). A
     client computing `status + delta` itself raced every other command on the session."""
     check(session)
     if session.kind == "local":
-        _local(session, ["seek", delta, "relative+exact"])
         pos = _local(session, ["get_property", "time-pos"])
-        return True, float(pos) if isinstance(pos, int | float) else 0.0
-    st = caster.status(session.device)
-    target = max(0.0, float(st.get("position") or 0.0) + delta)
-    dur = float(st.get("duration") or 0.0)
-    if dur > 0:
-        target = min(target, dur)
+        dur = _local(session, ["get_property", "duration"])
+    else:
+        st = caster.status(session.device)
+        pos, dur = st.get("position"), st.get("duration")
+    position = float(pos) if isinstance(pos, int | float) else 0.0
+    duration = float(dur) if isinstance(dur, int | float) else 0.0
+    target = max(0.0, position + delta)
+    if duration > 0:
+        target = min(target, max(0.0, duration - _END_MARGIN_S))
     return control(session, "seek", target), target
 
 

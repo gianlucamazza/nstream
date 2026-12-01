@@ -70,7 +70,9 @@ def test_relative_seek_is_resolved_by_the_session(mpv, capsys, monkeypatch):
     earlier raced every other command."""
     props, _ = mpv
     rc, out = _json(capsys, ["--local", "--seek-by", "-30"])
-    assert rc == 0 and out["seek"] == 70.0 and props["time-pos"] == 70.0
+    assert rc == 0 and out["seek"] == 70.0 and ["seek", 70.0, "absolute+exact"] in mpv[1]
+    rc, out = _json(capsys, ["--local", "--seek-by", "5000"])
+    assert out["seek"] == 995.0  # never onto the very end: that would finish the film
     cast = sessions.Session("cast", "", "192.0.2.1")
     monkeypatch.setattr(
         sessions.caster, "status", lambda dev: {"position": 590.0, "duration": 600.0}
@@ -81,8 +83,8 @@ def test_relative_seek_is_resolved_by_the_session(mpv, capsys, monkeypatch):
     monkeypatch.setattr(
         sessions.bridge, "control", lambda dev, cmd, value=0.0: seen.append(value) or True
     )
-    assert sessions.seek_by(cast, 30.0) == (True, 600.0)  # never past the end
-    assert seen == [600.0]
+    assert sessions.seek_by(cast, 30.0) == (True, 595.0)
+    assert seen == [595.0]
 
 
 def test_no_local_session_is_a_named_error(monkeypatch, capsys):
