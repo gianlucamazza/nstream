@@ -1166,8 +1166,8 @@ def prefetch_live(
     if live_unavailable_reason(cfg, url, size_gb):
         return False
     reap_prefetch()
-    t, _n_video, _duration = _probe_meta(url)
-    job = _live_job(url, cfg, t.audio, audio_index, 0.0, size_gb=size_gb)
+    t, _n_video, duration = _probe_meta(url)
+    job = _live_job(url, cfg, t.audio, audio_index, 0.0, size_gb=size_gb, duration=duration)
     if embedded:
         job = dataclasses.replace(job, sub_map=f"0:s:{embedded[0]}", sub_lang=embedded[1])
         if cfg.sub_align and subalign.available():
@@ -1326,8 +1326,9 @@ def _live_head_ok(out_dir: str, *, gen: int = 0, subs: bool = False) -> bool:
 
 
 def _live_job(
-    url: str, cfg: Config, audio: list, audio_index: int, head_s: float, *, size_gb: float = 0.0
-) -> live.Job:
+    url: str, cfg: Config, audio: list, audio_index: int, head_s: float, *,
+    size_gb: float = 0.0, duration: float = 0.0,
+) -> live.Job:  # fmt: skip
     """The producer job: the planned track, copied when it is already DMR-decodable stereo,
     else AAC stereo (AAC 5.1 in HLS stalls this receiver — ADR 0039 matrix #7/#8)."""
     sel = audio[audio_index] if 0 <= audio_index < len(audio) else (audio[0] if audio else None)
@@ -1341,7 +1342,7 @@ def _live_job(
     free = _live_free_gb()
     if free:
         budget = min(budget, max(1, int(free * 1024**3) - live.DISK_RESERVE_BYTES))
-    return live.Job(url, amap, args, head_s=head_s, max_bytes=budget)
+    return live.Job(url, amap, args, head_s=head_s, max_bytes=budget, duration_s=max(duration, 0.0))
 
 
 def _await_live(
@@ -1470,7 +1471,10 @@ def cast_live(
     # field 2026-10-01). serve prepends a gap covering 0..base to the playlist
     # (`live.film_time_playlist`), so the receiver still speaks film time.
     fast = head > _LIVE_FAST_RESUME_S
-    job = _live_job(url, cfg, t.audio, audio_index, 0.0 if fast else head, size_gb=size_gb)
+    job = _live_job(
+        url, cfg, t.audio, audio_index, 0.0 if fast else head,
+        size_gb=size_gb, duration=duration,
+    )  # fmt: skip
     if fast:
         job = dataclasses.replace(job, ss_s=head)
     if embedded:

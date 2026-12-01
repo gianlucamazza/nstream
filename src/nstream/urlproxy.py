@@ -416,7 +416,8 @@ def copy_body(
     """Stream `resp` to `write`; on an upstream drop, re-request the rest from the last byte
     delivered. A drop is an error OR an early EOF: http.client returns b"" short of the
     Content-Length instead of raising. `rng` must be a start-end Range (normalize suffix
-    ranges via `range_from_content_range` first). Client-gone writes are silent."""
+    ranges via `range_from_content_range` first). Client-gone writes are silent; a reset
+    on the READ side is the upstream (an idle connection it gave up on), never the client."""
     parsed = _resume_spec(rng)
     if parsed is None:
         # Suffix / missing: do not guess start=0 on resume.
@@ -432,15 +433,12 @@ def copy_body(
             if resp is None:  # reopen the rest after a drop
                 resp = open_upstream(upstream, "GET", f"bytes={first + sent}-{last}")
                 if resp.status != 206:  # the upstream ignored the Range: cannot splice
+                    _log.warning("proxy: ripresa upstream rifiutata (HTTP %s)", resp.status)
                     resp.close()
                     return
             chunk = resp.read(_CHUNK)
             if not chunk and expected is not None and sent < expected:
                 raise http.client.IncompleteRead(b"", expected - sent)
-        except _CLIENT_GONE:
-            if resp is not None:
-                resp.close()
-            return
         except (OSError, http.client.HTTPException) as e:
             if resp is not None:
                 resp.close()

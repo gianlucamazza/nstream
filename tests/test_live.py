@@ -654,3 +654,22 @@ def test_real_producer_tees_parsable_speech_activity(tmp_path):
     series = subalign.parse_rms((out / "rms0.txt").read_text())
     assert len(series) > 100 and series[-1][0] > 12.0
     p.stop()
+
+
+def test_endlist_short_of_the_runtime_is_an_incomplete_source(tmp_path):
+    """2026-12-01: an upstream cut mid-film makes ffmpeg exit 0 and close the playlist
+    (ENDLIST); the TV then FINISHED at 34 of 45 minutes with nothing reported. A closed
+    playlist far short of the probed runtime is a truncated source, not a completion."""
+    _playlist(tmp_path, 10)  # 60 s produced
+    with (tmp_path / live.PLAYLIST).open("a") as f:
+        f.write("#EXT-X-ENDLIST\n")
+    proc = _Proc()
+    proc.rc = 0
+    p = live.Producer(str(tmp_path), cast(Any, proc), job=live.Job("u", duration_s=2685.0))
+    p.tick()
+    assert live.producer_error(str(tmp_path)) == "live_source_incomplete"
+    # The whole runtime (a fast resume counts from `ss_s`) and an unknown runtime complete.
+    for job in (live.Job("u", duration_s=2700.0, ss_s=2640.0), live.Job("u")):
+        p = live.Producer(str(tmp_path), cast(Any, proc), job=job)
+        p.tick()
+        assert not p.error

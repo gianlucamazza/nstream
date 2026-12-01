@@ -462,3 +462,38 @@ def test_dns_rebinding_public_then_loopback_is_refused(monkeypatch):
         srv.shutdown()
         srv.server_close()
         urlproxy._probe_cache.clear()
+
+
+class _ResetOnce:
+    """An upstream body whose connection is reset (RST) after the first chunk."""
+
+    status = 200
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    def read(self, n):
+        if not self.chunks:
+            return b""
+        chunk = self.chunks.pop(0)
+        if isinstance(chunk, Exception):
+            raise chunk
+        return chunk
+
+    def close(self):
+        pass
+
+
+def test_upstream_reset_is_a_drop_not_a_departed_client(monkeypatch):
+    """A producer paused far ahead stops reading for minutes; the upstream then RESETS the
+    idle connection. That reset comes from the read side — it used to be taken for the
+    client hanging up, ending the body silently mid-film (2026-12-01)."""
+    resumed = _ResetOnce([b"cd"])
+    resumed.status = 206
+    seen: list[str] = []
+    monkeypatch.setattr(
+        urlproxy, "open_upstream", lambda url, method, rng: seen.append(rng) or resumed
+    )
+    out: list[bytes] = []
+    urlproxy.copy_body(_ResetOnce([b"ab", ConnectionResetError()]), out.append, "u", None, True, 4)
+    assert b"".join(out) == b"abcd" and seen == ["bytes=2-"]

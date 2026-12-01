@@ -153,6 +153,7 @@ class Job:
     rms_channels: int = 0
     sub_file: str = ""
     max_bytes: int = 0  # session budget, including retained generations and partial segments
+    duration_s: float = 0.0  # probed runtime (0 = unknown): tells a truncated source apart
 
     @property
     def subs(self) -> bool:
@@ -164,7 +165,7 @@ class Job:
             "audio_args": list(self.audio_args), "head_s": self.head_s, "ss_s": self.ss_s,
             "sub_map": self.sub_map, "sub_lang": self.sub_lang, "sub_file": self.sub_file,
             "rms": self.rms, "rms_channels": self.rms_channels,
-            "max_bytes": self.max_bytes,
+            "max_bytes": self.max_bytes, "duration_s": self.duration_s,
         }  # fmt: skip
 
     @classmethod
@@ -174,7 +175,7 @@ class Job:
             tuple(str(a) for a in d["audio_args"]), float(d.get("head_s") or 0.0),
             float(d.get("ss_s") or 0.0), str(d.get("sub_map") or ""), str(d.get("sub_lang") or ""),
             bool(d.get("rms")), int(d.get("rms_channels") or 0), str(d.get("sub_file") or ""),
-            max(0, int(d.get("max_bytes") or 0)),
+            max(0, int(d.get("max_bytes") or 0)), float(d.get("duration_s") or 0.0),
         )  # fmt: skip
 
 
@@ -518,7 +519,16 @@ class Producer:
                 self.error = self.error or "live_source_failed"
                 self._publish("failed")
             else:
-                complete = production_complete(self.out_dir, gen, self.subs)
+                # ffmpeg exits 0 and closes the playlist on an upstream cut too: ENDLIST
+                # well short of the probed runtime is a truncated source, not the end.
+                job = self.job
+                short = (
+                    job is not None
+                    and job.duration_s > 0
+                    and job.ss_s + produced_s(self.out_dir, gen, self.subs)
+                    < job.duration_s - max(60.0, job.duration_s * 0.03)
+                )
+                complete = production_complete(self.out_dir, gen, self.subs) and not short
                 if complete:
                     self._publish("completed")
                 else:

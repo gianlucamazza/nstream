@@ -7,6 +7,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.48.2] — 2026-12-01
+
+### Fixed
+
+- Resume the upstream read when the source resets an idle connection (a live producer
+  paused far ahead of the play head): the reset was taken for the client hanging up and
+  ended the body silently, so the cast finished mid-film. Log a refused resume.
+- Report a live playlist closed well short of the probed runtime as `live_source_incomplete`
+  instead of a completed production.
+
 ## [1.48.1] — 2026-12-01
 
 ### Fixed
