@@ -7,6 +7,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.48.4] — 2026-12-01
+
 ### Added
 
 - ADR 0064: a per-user session owner process, so the plugin, the TUI and `--json` share

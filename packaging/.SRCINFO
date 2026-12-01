@@ -1,6 +1,6 @@
 pkgbase = nstream
 	pkgdesc = Native, terminal-first Stremio-like client (Cinemeta + Torrentio/debrid or local P2P + mpv)
-	pkgver = 1.48.3
+	pkgver = 1.48.4
 	pkgrel = 1
 	url = https://github.com/gianlucamazza/nstream
 	install = nstream.install
@@ -20,7 +20,7 @@ pkgbase = nstream
 	optdepends = chafa: poster thumbnails in the fzf preview pane
 	optdepends = torrserver-bin: local P2P playback without a debrid provider (AUR)
 	optdepends = libva-utils: GPU decode detection (vainfo) for hardware-aware stream ranking
-	source = nstream-1.48.3.tar.gz::https://github.com/gianlucamazza/nstream/archive/refs/tags/v1.48.3.tar.gz
-	sha256sums = 8a96e0dc34547418a12741fd61bfed156b4afa0885d7e8d46a04ce818ec7e40a
+	source = nstream-1.48.4.tar.gz::https://github.com/gianlucamazza/nstream/archive/refs/tags/v1.48.4.tar.gz
+	sha256sums = SKIP
 
 pkgname = nstream
