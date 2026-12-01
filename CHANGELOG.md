@@ -7,6 +7,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.49.1] — 2026-12-02
+
 ### Fixed
 
 - `--seek-by` stops five seconds before the end instead of on it: a relative jump past
