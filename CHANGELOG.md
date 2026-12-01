@@ -7,6 +7,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.50.2] — 2026-12-02
+
 ### Changed
 
 - Panel presentation and prompts are transportable (ADR 0064, second stage): a job without
