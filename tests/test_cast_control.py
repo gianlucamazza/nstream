@@ -160,7 +160,7 @@ def test_media_control_seek_catt_fallback(monkeypatch):
         seen["argv"] = argv
         return R()
 
-    monkeypatch.setattr(cast_control.util, "run_cmd", fake_run)
+    monkeypatch.setattr(cast_control.sessions.util, "run_cmd", fake_run)
     ok, msg = cast_control.media_control("seek", value=90.0)
     assert ok and "90" in msg
     assert seen["argv"][:4] == ["catt", "-d", "tv", "seek"]

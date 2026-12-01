@@ -22,7 +22,18 @@ import time
 import uuid
 from collections.abc import Callable
 
-from . import cast_delivery, caster, config, headless_play, local_control, log, remux, state, util
+from . import (
+    cast_delivery,
+    caster,
+    config,
+    headless_play,
+    local_control,
+    log,
+    remux,
+    sessions,
+    state,
+    util,
+)
 from .config import Config, PlayOpts
 from .state import playback_session
 
@@ -152,10 +163,7 @@ class Endpoint:
                 raise TransferError("control_failed") from None
         else:
             self.snapshot()  # A receiver replaced outside nstream must not receive our command.
-            from . import cast_control
-
-            ok, _ = cast_control.media_control(action, value=value, device=self.session["device"])
-            if not ok:
+            if not sessions.control(sessions.on_device(self.session["device"]), action, value):
                 raise TransferError("control_failed")
             if action == "seek":
                 # A legitimate HLS seek may create a new playlist/media generation.
@@ -164,17 +172,8 @@ class Endpoint:
     def stop(self) -> None:
         self.check()
         if self.target == "local":
-            try:
-                local_control.command(self.session, ["quit"])
-            except local_control.LocalUnavailable:
-                if util.pid_alive(self.session.get("pid")):
-                    raise TransferError("source_stop_failed") from None
-            deadline = time.monotonic() + 3
-            while util.pid_alive(self.session.get("pid")) and time.monotonic() < deadline:
-                time.sleep(0.05)
-            if util.pid_alive(self.session.get("pid")):
+            if not sessions.stop_local(self.session):
                 raise TransferError("source_stop_failed")
-            playback_session.clear_local(self.session["session_id"])
         else:
             # Recheck physical identity immediately before the destructive operation.
             self.snapshot()

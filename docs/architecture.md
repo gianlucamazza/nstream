@@ -11,7 +11,7 @@ because it owns independent stores. Domains below are logical clusters (not impo
 src/nstream/
 ├── orchestration    cli · cli_args · headless · headless_play · desktop · launcher · application · handoff · series · settings · doctor
 ├── selection        stream_select · availability · quality · tracks · sources · debrid · engine
-├── cast             cast_flow · cast_vet · cast_delivery · cast_control · caster
+├── cast             cast_flow · cast_vet · cast_delivery · sessions · cast_control · caster
 │                    · remux · live · mirror · bridge · serve · urlproxy · discovery
 │                    · (_catt_load: catt.api helper on catt's interpreter)
 ├── subs             subs · subalign · srt · oshash · (_bench · _subalign_remote dev-only)
@@ -116,7 +116,8 @@ cast_flow.run_cast                       ← decides `advance` (ADR 0029), once,
 | `cast_flow` | Decision tree: vet → mirror gate → remux → direct |
 | `cast_vet` | Audio plan, video codec, container |
 | `cast_delivery` | Shared castbridge event loop (ADR 0011) |
-| `cast_control` | TUI lifecycle: stop/status/pause/seek/volume + runtime health |
+| `sessions` | Session-keyed commands for cast and local mpv (stop/pause/seek/volume/status/sub shift), shared by `headless`, `cast_control`, `handoff` (ADR 0064) |
+| `cast_control` | TUI wording over `sessions` + runtime health |
 | `caster` | Device resolve; LAN Range-proxy wrap (`lan_media`, ADR 0045); castbridge or catt LOAD (`catt_lib_play` / `_catt_load` / CLI `-l` + BUFFERED, ADR 0050) |
 | `remux` / `serve` | Tier-2 file + Range server; `serve` also LAN Range-proxies a remote url (ADR 0045) |
 | `mirror` | Realtime 1080p path |

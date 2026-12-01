@@ -43,17 +43,13 @@ def _detach(session_id: str) -> None:
 
 
 @util.state_update(lambda: util.RunState(ACTIVE_CAST).path)
-def clear_active_cast(*, device: str | None = None, session_id: str | None = None) -> None:
-    """An older follower or a stop on another device must not erase a newer cast."""
+def clear_active_cast(*, session_id: str) -> None:
+    """Retire the presence of THIS session. Never keyed by device: an older follower or
+    a late stop must not erase the cast that replaced it on the same receiver."""
     slot = util.RunState(ACTIVE_CAST)
     session = slot.read()
-    if not session:
-        return
-    if device and session.get("device") != device:
-        return
-    if session_id and session.get("session_id") != session_id:
-        return
-    slot.clear()
+    if session and session.get("session_id") == session_id:
+        slot.clear()
 
 
 def track_cast[R](fn: Callable[..., R]) -> Callable[..., R]:

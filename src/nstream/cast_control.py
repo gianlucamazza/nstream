@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import shutil
 
-from . import bridge, caster, mirror, remux, state, ui, util
+from . import bridge, caster, mirror, remux, sessions, state, ui
 from .config import Config
 
 
@@ -34,22 +34,7 @@ def stop_cast(cfg: Config, *, device: str | None = None) -> tuple[bool, str]:
         if mirror_stopped or local_stopped:
             return True, "mirror fermato" if mirror_stopped else "server locale fermato"
         return False, "nessun cast attivo"
-    st = caster.status(dev)
-    ok = caster.stop(dev)
-    if bridge.bridge_available():
-        ok = bridge.stop(dev) or ok
-    ok = remux.stop(dev) or ok
-    ok = ok or mirror_stopped
-    if ok:
-        state.clear_active_cast(device=dev)
-    state.update_from_receiver(
-        cfg,
-        dev,
-        st.get("position") or 0.0,
-        st.get("duration") or 0.0,
-        title=st.get("title"),
-        clear=True,
-    )
+    ok = sessions.stop(cfg, sessions.on_device(dev), also_stopped=mirror_stopped)
     return (ok, f"cast fermato su {dev}" if ok else f"stop fallito su {dev}")
 
 
@@ -115,7 +100,7 @@ def set_cast_volume(level: int, *, device: str | None = None) -> tuple[bool, str
     dev = resolve_session_device(device)
     if dev is None:
         return False, "nessun cast attivo"
-    ok = caster.set_volume(dev, level)
+    ok = sessions.set_volume(sessions.on_device(dev), level)
     return (
         ok,
         f"volume Cast {level}% su {dev} (≠ OSD TV)" if ok else f"volume non impostato su {dev}",
@@ -128,7 +113,7 @@ def media_control(
     value: float = 0.0,
     device: str | None = None,
 ) -> tuple[bool, str]:
-    """pause / resume (play) / seek on the active receiver. Prefers castbridge, falls back to catt.
+    """pause / resume (play) / seek on the active receiver (`sessions.control`).
 
     `cmd` is one of: pause, play, seek. `value` is the seek target in seconds when cmd=seek.
     """
@@ -138,21 +123,7 @@ def media_control(
     cmd = cmd.strip().lower()
     if cmd not in ("pause", "play", "seek"):
         return False, f"comando media sconosciuto: {cmd}"
-    # A long jump on a live cast (ADR 0039) is a re-LOAD at the target; None = not live.
-    reloaded = remux.live_seek(dev, value) if cmd == "seek" else None
-    if reloaded is not None:
-        ok = reloaded
-    else:
-        ok = bridge.bridge_available() and bridge.control(dev, cmd, value)
-    if not ok and reloaded is None:
-        if cmd == "seek":
-            catt_args = ["seek", str(int(value))]
-        elif cmd == "pause":
-            catt_args = ["pause"]
-        else:
-            catt_args = ["play"]
-        res = util.run_cmd(["catt", "-d", dev, *catt_args], timeout=util.CATT_INFO_TIMEOUT)
-        ok = bool(res and res.returncode == 0)
+    ok = sessions.control(sessions.on_device(dev), cmd, value)
     if cmd == "seek":
         return ok, (f"seek {int(value)}s su {dev}" if ok else f"seek fallito su {dev}")
     if cmd == "pause":
@@ -165,7 +136,7 @@ def shift_subtitles(delta: float, device: str | None = None) -> tuple[bool, str]
     dev = resolve_session_device(device)
     if dev is None:
         return False, "nessun cast attivo"
-    total = remux.live_sub_shift(dev, delta)
+    total = sessions.sub_shift(sessions.on_device(dev), delta)
     if total is None:
         return False, "sottotitoli spostabili solo su un cast in diretta"
     return True, f"sottotitoli {total:+.1f}s"

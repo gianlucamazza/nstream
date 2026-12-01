@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import queue
@@ -12,7 +11,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from . import bridge, caster, log, state
+from . import bridge, caster, log, sessions, state
 from .config import Config
 from .state import playback_session
 
@@ -22,16 +21,10 @@ CAPABILITIES = ["watch", "session_guard", "receiver_interest", "transfer"]
 
 def session_info() -> dict | None:
     """Public identity, independent of device names, addresses and history preference."""
-    raw = state.active_cast_info() or state.cast_session_info()
-    if not raw:
+    session = sessions.current_cast()
+    if session is None:
         return None
-    identity = (
-        raw.get("session_id")
-        or hashlib.sha256(
-            json.dumps([raw.get(k) for k in ("device", "title", "video_id", "ts")]).encode()
-        ).hexdigest()
-    )
-    return {"session_id": identity, "title": raw.get("title", ""), "device": raw.get("device", "")}
+    return {"session_id": session.session_id, "title": session.title, "device": session.device}
 
 
 def history_payload(cfg: Config, typ: str | None = None) -> dict:

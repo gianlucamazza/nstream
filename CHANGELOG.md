@@ -7,6 +7,21 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+
+- Control local mpv playback from `--json`: `--pause`, `--resume`, `--seek`, `--volume`,
+  `--status`, `--sub-shift` and `--stop` act on the local session with `--local` or its
+  `--session-id` (results carry `target: "local"`; `no_local_session` when none plays).
+- `--seek-by ±SEC`: a relative seek resolved where the position is known, for cast and
+  local sessions.
+
+### Changed
+
+- One session-keyed command core (`sessions`, ADR 0064) replaces the three copies in
+  `headless`, `cast_control` and `handoff`. A command on a session that was replaced
+  while it ran is refused with `session_changed`; a stop retires its own session's
+  presence by identity, never by device. `--session-id` no longer needs `--device`.
+
 ## [1.48.4] — 2026-12-01
 
 ### Added

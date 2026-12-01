@@ -7,13 +7,25 @@ import sys
 
 import pytest
 
-from nstream import desktop, headless, state
+from nstream import desktop, headless, sessions, state
 from nstream.cli_args import build_parser
 from nstream.config import Config, PlayOpts
 
 CFG = Config(torrentio_base="unused")
 OPTS = PlayOpts(auto=True, cast=False, sub_mode=None, sub_lang=None, history=False, autoplay=False)
 SESSION = {"session_id": "first", "device": "192.0.2.1", "title": "Movie"}
+
+
+def _published(monkeypatch, record):
+    """Publish `record` as the live cast session (read on every lookup, so a test can
+    replace it mid-command)."""
+    monkeypatch.setattr(
+        sessions,
+        "current_cast",
+        lambda: sessions.Session(
+            "cast", record["session_id"], record["device"], record["title"], dict(record)
+        ),
+    )
 
 
 def test_observer_opt_in_and_one_inflight_request():
@@ -82,7 +94,7 @@ def test_legacy_identity_stable_and_changes_with_generation(monkeypatch):
     "action", ["--stop", "--pause", "--resume", "--status", "--seek", "--volume", "--sub-shift"]
 )
 def test_session_guard_rejects_before_any_lifecycle_side_effect(monkeypatch, capsys, action):
-    monkeypatch.setattr(desktop, "session_info", lambda: {**SESSION, "session_id": "replacement"})
+    _published(monkeypatch, {**SESSION, "session_id": "replacement"})
 
     def forbidden(*args, **kwargs):
         pytest.fail("must reject before discovery, cleanup or receiver I/O")
@@ -161,7 +173,7 @@ def test_watch_rejects_malformed_or_oversized_interest(payload, tmp_path):
 
 
 def test_guarded_status_uses_session_address_without_discovery(monkeypatch, capsys):
-    monkeypatch.setattr(desktop, "session_info", lambda: SESSION)
+    _published(monkeypatch, SESSION)
     monkeypatch.setattr(
         headless, "_resolve_device", lambda *a, **k: pytest.fail("must not rediscover")
     )
@@ -176,7 +188,7 @@ def test_guarded_status_uses_session_address_without_discovery(monkeypatch, caps
 
 def test_guarded_stop_rechecks_session_after_slow_receiver_read(monkeypatch, capsys):
     current = dict(SESSION)
-    monkeypatch.setattr(desktop, "session_info", lambda: current)
+    _published(monkeypatch, current)
     monkeypatch.setattr(headless.mirror, "stop", lambda: False)
 
     def sample(device):

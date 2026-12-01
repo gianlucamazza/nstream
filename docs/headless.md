@@ -65,7 +65,8 @@ Always pass `--json`. Quote the title.
 | Continue-watching + cast presence | `nstream --json --history` (local read, no network) |
 | Browse catalog                    | `nstream --json --cast --browse popolari\|nuovi\|top` |
 | Stop / status / pause / resume    | `--stop` / `--status` / `--pause` / `--resume`        |
-| Seek / volume                     | `--seek SEC` / `--volume N`                           |
+| Seek / volume                     | `--seek SEC` / `--seek-by ±SEC` / `--volume N`        |
+| Same controls on local mpv        | add `--local`, or `--session-id` of the local session: results carry `target: "local"` and `session_id`, `device: null`; `no_local_session` when nothing plays locally |
 | Live subtitle alignment           | `--status` adds `subtitles_match: "audio"` + `subtitles_offset` once the after-start alignment (10 min of audio) accepted an offset, or `subtitles_alignment: <refusal>` |
 | Subtitle shift (live cast)        | `--sub-shift ±SEC` (cumulative, + = later) → `{"action": "sub_shift", "shift": total}`; shows within ~25 s (the cues the TV fetches next), playback is never reloaded (ADR 0043); `usage` when the cast is not live |
 | Clear dead denylist               | `nstream --json --forget-dead`                        |
@@ -109,9 +110,11 @@ Malformed input exits 2. EOF, Ctrl-C or closed stdout ends only observation, wit
 STOP, media LOAD, delivery cleanup or ownership transfer. A client reconnects by starting
 a new watcher and consumes its fresh initial snapshot; sequence numbers are per process.
 
-For lifecycle commands append `--session-id ID --device IP` from the displayed snapshot.
+For lifecycle commands append `--session-id ID` from the displayed snapshot (`--device IP`
+is an optional extra check on a cast; the id alone names the session, cast or local).
 An absent/replaced session or mismatched device returns `ok:false, error:"session_changed"`
-before dispatch. The guard requires a lifecycle action and is best-effort across processes,
+before dispatch, and again if the session is replaced while the command runs.
+`--seek-by` resolves the target where the position is known and returns it as `seek`. The guard requires a lifecycle action and is best-effort across processes,
 not an atomic transaction with the receiver. Discard command responses if the displayed
 session changed while awaiting the result. `ok:true` acknowledges backend acceptance;
 subsequent telemetry describes the observed effect. Existing unguarded CLI commands remain

@@ -1485,10 +1485,10 @@ def test_run_status_title_mismatch_no_merge(monkeypatch, tmp_path, capsys):
 def test_run_control_pause_via_bridge(monkeypatch, capsys):
     monkeypatch.setattr(headless_play, "_resolve_device", lambda cfg, **k: "192.168.1.5")
     monkeypatch.setattr(headless, "_resolve_device", lambda cfg, **k: "192.168.1.5")
-    monkeypatch.setattr(headless.bridge, "bridge_available", lambda: True)
+    monkeypatch.setattr(headless.sessions.bridge, "bridge_available", lambda: True)
     seen = {}
     monkeypatch.setattr(
-        headless.bridge, "control",
+        headless.sessions.bridge, "control",
         lambda ip, cmd, value=0.0: seen.update(ip=ip, cmd=cmd, value=value) or True,
     )  # fmt: skip
     rc = headless.run_auto(CFG, _hns(pause=True), _hopts(cast=True))
@@ -1506,7 +1506,7 @@ def test_run_control_seek_falls_back_to_catt(monkeypatch, capsys):
     class _Res:
         returncode = 0
 
-    monkeypatch.setattr(headless.util, "run_cmd", lambda a, **k: calls.append(a) or _Res())
+    monkeypatch.setattr(headless.sessions.util, "run_cmd", lambda a, **k: calls.append(a) or _Res())
     rc = headless.run_auto(CFG, _hns(seek=125.0), _hopts(cast=True))
     out = json.loads(capsys.readouterr().out)
     assert rc == 0 and out["action"] == "seek" and out["seek"] == 125.0
@@ -1516,7 +1516,7 @@ def test_run_control_seek_falls_back_to_catt(monkeypatch, capsys):
 def test_run_control_resume_failure_sets_error(monkeypatch, capsys):
     monkeypatch.setattr(headless_play, "_resolve_device", lambda cfg, **k: "192.168.1.5")
     monkeypatch.setattr(headless, "_resolve_device", lambda cfg, **k: "192.168.1.5")
-    monkeypatch.setattr(headless.util, "run_cmd", lambda a, **k: None)  # catt missing
+    monkeypatch.setattr(headless.sessions.util, "run_cmd", lambda a, **k: None)  # catt missing
     rc = headless.run_auto(CFG, _hns(resume=True), _hopts(cast=True))
     out = json.loads(capsys.readouterr().out)
     assert rc == 1 and out["ok"] is False and out["error"] == "control_failed"
@@ -2133,7 +2133,11 @@ def test_zero_volume_is_rechecked_before_warning(monkeypatch, capsys):
 def test_sub_shift_on_a_non_live_cast_is_a_usage_error(monkeypatch, capsys):
     import argparse
 
-    monkeypatch.setattr(headless, "_headless_device", lambda cfg, args: "10.0.0.5")
+    monkeypatch.setattr(
+        headless,
+        "_headless_session",
+        lambda cfg, args: headless.sessions.Session("cast", "", "10.0.0.5"),
+    )
     monkeypatch.setattr(headless.remux, "live_sub_shift", lambda dev, d: None)
     rc = headless._run_sub_shift(CFG, argparse.Namespace(sub_shift=1.5))
     out = json.loads(capsys.readouterr().out)

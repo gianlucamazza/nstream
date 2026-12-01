@@ -21,7 +21,6 @@ import re
 
 from . import (
     api,
-    bridge,
     caster,
     desktop,
     explain,
@@ -33,9 +32,9 @@ from . import (
     notices,
     remux,
     series,
+    sessions,
     state,
     stream_select,
-    util,
 )
 from .api import CAT_MAP
 from .caster import CastUnavailable
@@ -211,6 +210,7 @@ def run_auto(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int:
             or args.pause
             or args.resume
             or args.seek is not None
+            or getattr(args, "seek_by", None) is not None
             or args.volume is not None
             or args.cont
             or args.browse
@@ -247,7 +247,9 @@ def run_auto(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int:
             "session_id",
             "explain",
         )
-        values = ("volume", "seek", "sub_shift", "follow", "season", "episode", "year")
+        values = (
+            "volume", "seek", "seek_by", "sub_shift", "follow", "season", "episode", "year"
+        )  # fmt: skip
         if (
             args.query
             or any(getattr(args, key, None) for key in conflicts)
@@ -266,6 +268,7 @@ def run_auto(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int:
             or args.pause
             or args.resume
             or args.seek is not None
+            or getattr(args, "seek_by", None) is not None
             or args.volume is not None
             or getattr(args, "sub_shift", None) is not None
         )
@@ -275,9 +278,7 @@ def run_auto(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int:
         )
         return 2
     if getattr(args, "session_id", None) and not _session_matches(args):
-        _emit_json(
-            {"ok": False, "error": "session_changed", "message": "la sessione cast è cambiata"}
-        )
+        _emit_json({"ok": False, "error": "session_changed", "message": "la sessione è cambiata"})
         return 1
     # Desktop background polling is a pure local read, without GC or discovery.
     if getattr(args, "history", False):
@@ -294,7 +295,12 @@ def run_auto(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int:
         return _run_status(cfg, args)
     if getattr(args, "sub_shift", None) is not None:
         return _run_sub_shift(cfg, args)
-    if args.pause or args.resume or args.seek is not None:
+    if (
+        args.pause
+        or args.resume
+        or args.seek is not None
+        or getattr(args, "seek_by", None) is not None
+    ):
         return _run_control(cfg, args)
     query = " ".join(args.query)
     if args.volume is not None and not query and not args.browse and not args.cont:
@@ -555,123 +561,126 @@ def _run_history(cfg: Config, typ: str | None = None) -> int:
 
 def _session_matches(args: argparse.Namespace) -> bool:
     expected = getattr(args, "session_id", None)
-    session = desktop.session_info()
-    return not expected or bool(
-        session
-        and session["session_id"] == expected
-        and (not args.device or args.device == session["device"])
+    if not expected:
+        return True
+    try:
+        session = sessions.find(expected)
+    except sessions.SessionError:
+        return False
+    device = getattr(args, "device", None)
+    return session.kind == "local" or not device or device == session.device
+
+
+def _session_error(code: str) -> None:
+    _emit_json(
+        {
+            "ok": False,
+            "error": code,
+            "message": {
+                "session_changed": "la sessione è cambiata",
+                "no_local_session": "nessuna riproduzione locale attiva",
+            }.get(code, "il player non ha confermato il comando"),
+        }
     )
 
 
-def _headless_device(cfg: Config, args: argparse.Namespace) -> str | None:
-    """Resolve the cast device for a lifecycle action (--stop/--status), or None (emitting a
-    device_not_found JSON) when no Chromecast can be resolved without a picker."""
+def _headless_session(cfg: Config, args: argparse.Namespace) -> sessions.Session | None:
+    """The session a lifecycle action acts on, or None after emitting the error JSON.
+    `--session-id` names it (cast or local); `--local` is the local mpv; otherwise the
+    cast on the resolved device (`device_not_found` when none resolves without a picker)."""
     try:
         if getattr(args, "session_id", None):
             if not _session_matches(args):
-                _emit_json(
-                    {
-                        "ok": False,
-                        "error": "session_changed",
-                        "message": "la sessione cast è cambiata",
-                    }
-                )
+                _session_error("session_changed")
                 return None
-            session = desktop.session_info()
-            return session["device"] if session else None
+            return sessions.find(args.session_id)
+        if getattr(args, "local", False):
+            local = sessions.current_local()
+            if local is None:
+                _session_error("no_local_session")
+            return local
         session = state.active_cast_info() or state.cast_session_info()
-        prefer = args.device or (session.get("device") if session else None)
-        return _resolve_device(cfg, headless=True, prefer=prefer)
+        prefer = getattr(args, "device", None) or (session.get("device") if session else None)
+        return sessions.on_device(_resolve_device(cfg, headless=True, prefer=prefer))
+    except sessions.SessionError as e:
+        _session_error(e.code)
+        return None
     except CastUnavailable as e:
         _emit_json({"ok": False, "error": "device_not_found", "message": str(e)})
         return None
 
 
+def _target(session: sessions.Session) -> dict:
+    """Result fields naming what a command acted on. A cast keeps its `device`-only shape;
+    a local session says so and carries its id."""
+    if session.kind == "local":
+        return {"device": None, "target": "local", "session_id": session.session_id}
+    return {"device": session.device}
+
+
 def _run_stop(cfg: Config, args: argparse.Namespace) -> int:
-    """`--json --stop`: stop the cast on the resolved device."""
+    """`--json --stop`: stop the session (`sessions.stop`)."""
+    named = bool(getattr(args, "session_id", None) or getattr(args, "local", False))
+    session: sessions.Session | None = None
+    if named:
+        session = _headless_session(cfg, args)
+        if session is None:
+            return 1
     # A mirror cast is self-contained (sender + headless mpv + null sink, no DMR session):
     # tear it down first, independent of DMR device resolution.
-    if getattr(args, "session_id", None):
-        device = _headless_device(cfg, args)
-        if device is None:
+    mirror_stopped = False if session and session.kind == "local" else mirror.stop()
+    if session is None:
+        try:
+            raw = state.active_cast_info() or state.cast_session_info()
+            prefer = args.device or (raw.get("device") if raw else None)
+            session = sessions.on_device(_resolve_device(cfg, headless=True, prefer=prefer))
+        except CastUnavailable as e:
+            # The TV is off/unreachable: still reclaim the local side (detached remux
+            # server, its multi-GB temp file, a subtitle server) — it would otherwise pin
+            # disk forever. Exactly one JSON object either way.
+            if remux.stop(None) or mirror_stopped:
+                _emit_json({"ok": True, "action": "stop", "device": None, "error": None})
+                return 0
+            _emit_json({"ok": False, "error": "device_not_found", "message": str(e)})
             return 1
-    mirror_stopped = mirror.stop()
     try:
-        session = state.active_cast_info() or state.cast_session_info()
-        prefer = args.device or (session.get("device") if session else None)
-        if not getattr(args, "session_id", None):
-            device = _resolve_device(cfg, headless=True, prefer=prefer)
-    except CastUnavailable as e:
-        # The TV is off/unreachable: still reclaim the local side (detached remux server,
-        # its multi-GB temp file, a subtitle server) — it would otherwise pin disk forever.
-        # Exactly one JSON object either way.
-        if remux.stop(None) or mirror_stopped:
-            _emit_json({"ok": True, "action": "stop", "device": None, "error": None})
-            return 0
-        _emit_json({"ok": False, "error": "device_not_found", "message": str(e)})
+        ok = sessions.stop(cfg, session, also_stopped=mirror_stopped)
+    except sessions.SessionError as e:
+        _session_error(e.code)
         return 1
-    # Read the receiver position BEFORE stopping: it's the resume point of a
-    # fire-and-return cast, merged into history via the cast session below.
-    st = caster.status(device)
-    # Status can block while another process replaces playback. Recheck before STOP.
-    if getattr(args, "session_id", None) and not _session_matches(args):
-        _emit_json(
-            {"ok": False, "error": "session_changed", "message": "la sessione cast è cambiata"}
-        )
-        return 1
-    ok = caster.stop(device)
-    # A castbridge cast lives in the daemon (not in catt), so stop that session too.
-    if bridge.bridge_available():
-        ok = bridge.stop(device) or ok
-    # Also tear down a detached Tier-2 remux server + its temp file, if one is serving.
-    # Its success counts: with the TV already unreachable, reclaiming the server and the
-    # multi-GB temp file is a real stop, not a failure.
-    ok = remux.stop(device) or ok
-    ok = ok or mirror_stopped
-    if ok:
-        state.clear_active_cast(device=device)
-    state.update_from_receiver(
-        cfg, device, st.get("position") or 0.0, st.get("duration") or 0.0,
-        title=st.get("title"), clear=True,
-    )  # fmt: skip
     _emit_json(
-        {"ok": ok, "action": "stop", "device": device, "error": None if ok else "stop_failed"}
+        {"ok": ok, "action": "stop", **_target(session), "error": None if ok else "stop_failed"}
     )
     return 0 if ok else 1
 
 
 def _run_control(cfg: Config, args: argparse.Namespace) -> int:
-    """`--json --pause/--resume/--seek S`: media control on the resolved device.
-    Prefers the castbridge daemon (`bridge.control`, the capability was implemented but
-    had no caller); falls back to `catt play/pause/seek` so control works on catt-only
-    sessions too."""
-    device = _headless_device(cfg, args)
-    if device is None:
+    """`--json --pause/--resume/--seek S/--seek-by ±S`: media control on the session
+    (`sessions.control`)."""
+    session = _headless_session(cfg, args)
+    if session is None:
         return 1
-    if args.seek is not None:
-        action, cmd, value = "seek", "seek", float(args.seek)
-        catt_args = ["seek", str(int(args.seek))]
-    elif args.pause:
-        action, cmd, value = "pause", "pause", 0.0
-        catt_args = ["pause"]
-    else:
-        action, cmd, value = "resume", "play", 0.0
-        catt_args = ["play"]
-    # A long jump on a live cast (ADR 0039) is a re-LOAD at the target; None = not live.
-    reloaded = remux.live_seek(device, value) if cmd == "seek" else None
-    if reloaded is not None:
-        ok = reloaded
-    else:
-        ok = bridge.bridge_available() and bridge.control(device, cmd, value)
-    if not ok and reloaded is None:
-        res = util.run_cmd(["catt", "-d", device, *catt_args], timeout=util.CATT_INFO_TIMEOUT)
-        ok = bool(res and res.returncode == 0)
+    seek_by = getattr(args, "seek_by", None)
+    target: float | None = args.seek
+    try:
+        if seek_by is not None:
+            action = "seek"
+            ok, target = sessions.seek_by(session, float(seek_by))
+        elif args.seek is not None:
+            action, ok = "seek", sessions.control(session, "seek", float(args.seek))
+        elif args.pause:
+            action, ok = "pause", sessions.control(session, "pause")
+        else:
+            action, ok = "resume", sessions.control(session, "play")
+    except sessions.SessionError as e:
+        _session_error(e.code)
+        return 1
     _emit_json(
         {
             "ok": ok,
             "action": action,
-            "device": device,
-            "seek": args.seek,
+            **_target(session),
+            "seek": target,
             "error": None if ok else "control_failed",
         }
     )
@@ -679,34 +688,42 @@ def _run_control(cfg: Config, args: argparse.Namespace) -> int:
 
 
 def _run_sub_shift(cfg: Config, args: argparse.Namespace) -> int:
-    """`--json --sub-shift S`: move the live cast's subtitles (ADR 0040 point 3)."""
-    device = _headless_device(cfg, args)
-    if device is None:
+    """`--json --sub-shift S`: move the session's subtitles (ADR 0040 point 3)."""
+    session = _headless_session(cfg, args)
+    if session is None:
         return 1
-    total = remux.live_sub_shift(device, float(args.sub_shift))
+    try:
+        total = sessions.sub_shift(session, float(args.sub_shift))
+    except sessions.SessionError as e:
+        _session_error(e.code)
+        return 1
     if total is None:
         _emit_json({
             "ok": False, "error": "usage",
             "message": "--sub-shift funziona solo su un cast in diretta (delivery live)",
         })  # fmt: skip
         return 2
-    _emit_json({"ok": True, "action": "sub_shift", "device": device, "shift": total})
+    _emit_json({"ok": True, "action": "sub_shift", **_target(session), "shift": total})
     return 0
 
 
 def _run_volume(cfg: Config, args: argparse.Namespace) -> int:
-    """`--json --volume N` without a title: set Cast percent 0–100 on the cast in
-    progress (internally 0–1). Emits `volume` (0–1) and `volume_percent`."""
-    device = _headless_device(cfg, args)
-    if device is None:
+    """`--json --volume N` without a title: set the session's volume 0–100 (Cast percent
+    on a receiver, mpv's volume locally). Emits `volume` (0–1) and `volume_percent`."""
+    session = _headless_session(cfg, args)
+    if session is None:
         return 1
     percent = caster.clamp_volume_percent(args.volume)
-    ok = caster.set_volume(device, percent)
+    try:
+        ok = sessions.set_volume(session, percent)
+    except sessions.SessionError as e:
+        _session_error(e.code)
+        return 1
     _emit_json(
         {
             "ok": ok,
             "action": "volume",
-            "device": device,
+            **_target(session),
             "volume": caster.volume_percent_to_level(percent),
             "volume_percent": percent,
             "error": None if ok else "volume_failed",
@@ -716,21 +733,14 @@ def _run_volume(cfg: Config, args: argparse.Namespace) -> int:
 
 
 def _run_status(cfg: Config, args: argparse.Namespace) -> int:
-    """`--json --status`: report the receiver's current playback state."""
-    device = _headless_device(cfg, args)
-    if device is None:
+    """`--json --status`: the session's current playback state (`sessions.status`)."""
+    session = _headless_session(cfg, args)
+    if session is None:
         return 1
-    st = caster.status(device)
-    # Keep the fire-and-return resume point fresh: every status poll merges the receiver
-    # position into the cast-session history entry (no-op without a session).
-    state.update_from_receiver(
-        cfg, device, st.get("position") or 0.0, st.get("duration") or 0.0,
-        title=st.get("title"),
-    )  # fmt: skip
-    align = remux.live_alignment(device) or {}
-    if "offset" in align:  # the live cast's subtitles were aligned to its audio
-        st = {**st, "subtitles_match": "audio", "subtitles_offset": align["offset"]}
-    elif align.get("reason"):
-        st = {**st, "subtitles_alignment": align["reason"]}
-    _emit_json({"ok": True, "action": "status", "device": device, **st, "error": None})
+    try:
+        st = sessions.status(cfg, session)
+    except sessions.SessionError as e:
+        _session_error(e.code)
+        return 1
+    _emit_json({"ok": True, "action": "status", **_target(session), **st, "error": None})
     return 0

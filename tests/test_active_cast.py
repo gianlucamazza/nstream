@@ -59,10 +59,10 @@ def test_detached_session_stop_and_device_guard():
         kwargs["on_event"]({"kind": "started"})
 
     play(title="Show", device="TV", follow=False)
-    state.clear_active_cast(device="Other TV")
     state.clear_active_cast(session_id="older-follower")
-    assert state.active_cast_info() is not None
-    state.clear_active_cast(device="TV")
+    live = state.active_cast_info()
+    assert live is not None
+    state.clear_active_cast(session_id=live["session_id"])
     assert state.active_cast_info() is None
 
 
