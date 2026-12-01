@@ -7,6 +7,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.50.3] — 2026-12-02
+
 ### Fixed
 
 - Show the release's own subtitle track in local mpv as the cast does. With English-only
