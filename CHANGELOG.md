@@ -7,6 +7,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.50.1] — 2026-12-02
+
 ### Changed
 
 - A job's output is routable (ADR 0064, first stage of moving sessions into the owner):
