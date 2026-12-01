@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import json
 import os
 import shutil
 import sys
@@ -27,11 +28,13 @@ from . import (
     explain,
     failures,
     headless,
+    jobs,
     launcher,
     log,
     menus,
     preview,
     series,
+    session_client,
     settings,
     state,
     stream_select,
@@ -1168,7 +1171,10 @@ def _dispatch(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int:
 def _dispatch_body(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int:
     if args.json:
         # Headless: no _clear, no fzf, JSON on stdout (incl. the NetworkError → JSON guard).
-        return headless.run(cfg, args, opts)
+        if getattr(args, "watch", False):
+            # The observation stream reads this process's stdin: it stays here.
+            return headless.run(cfg, args, opts)
+        return _run_in_owner(args, opts)
     typ = headless.typ_filter(args)
     if not args.explain:
         # Warm device discovery + cache while the user browses, so a later cast resolves
@@ -1188,6 +1194,27 @@ def _dispatch_body(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int
     if query:
         return run_search(cfg, query, opts, typ)
     return run_home(cfg, opts)  # the home has the typed sections; flags don't apply
+
+
+def _run_in_owner(args: argparse.Namespace, opts: PlayOpts) -> int:
+    """Run a `--json` command in the session owner (ADR 0064) and print what it emits: this
+    process is only its terminal. There is no in-process fallback — an owner that cannot be
+    reached is the documented `owner_unavailable` error."""
+
+    def on_json(obj: object) -> None:
+        sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+    try:
+        return session_client.run_job(
+            jobs.describe(args, opts),
+            on_json=on_json,
+            on_text=lambda line: print(line, file=sys.stderr),
+        )
+    except (session_client.OwnerUnavailable, session_client.OwnerIncompatible) as e:
+        _log.warning("session owner non raggiungibile: %s", e)
+        _json_error("owner_unavailable", "il gestore delle sessioni di nstream non risponde")
+        return 1
 
 
 def _parse_sub_fps(raw: str) -> float | None:

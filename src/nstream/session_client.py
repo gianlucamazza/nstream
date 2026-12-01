@@ -17,7 +17,7 @@ import sys
 import time
 from collections.abc import Iterator
 
-from . import log, session_proto
+from . import __version__, log, session_proto
 
 _log = log.get_logger("session_client")
 
@@ -73,15 +73,30 @@ class Client:
             if self._pending:
                 return self._pending.pop(0)
 
+    def receive(self, timeout: float | None) -> dict | None:
+        """The next message of any kind, or None when `timeout` passes without one."""
+        return self._receive(timeout)
+
+    def notify(self, op: str, **args) -> None:
+        """Send `op` without waiting for a reply."""
+        try:
+            self._sock.sendall(session_proto.encode({"op": op, **args}))
+        except (OSError, session_proto.ProtocolError):
+            raise OwnerUnavailable("owner connection lost") from None
+
+    def start(self, op: str, **args) -> int:
+        """Send a request whose reply comes later; returns its id."""
+        self._next_id += 1
+        try:
+            self._sock.sendall(session_proto.encode({"id": self._next_id, "op": op, **args}))
+        except (OSError, session_proto.ProtocolError):
+            raise OwnerUnavailable("owner connection lost") from None
+        return self._next_id
+
     def request(self, op: str, *, timeout: float = _REQUEST_TIMEOUT_S, **args) -> dict:
         """Send `op` and return its reply. Events arriving meanwhile are kept for
         `events()`."""
-        self._next_id += 1
-        ident = self._next_id
-        try:
-            self._sock.sendall(session_proto.encode({"id": ident, "op": op, **args}))
-        except OSError:
-            raise OwnerUnavailable("owner connection lost") from None
+        ident = self.start(op, **args)
         deadline = time.monotonic() + timeout
         held: list[dict] = []
         try:
@@ -122,7 +137,19 @@ def _spawn() -> None:
     argv = [sys.executable, "-m", "nstream.sessiond"]
     try:
         rc = subprocess.run(
-            ["systemd-run", "--user", "--collect", "--quiet", f"--unit={_UNIT}", "--", *argv],
+            [
+                "systemd-run", "--user", "--collect", "--quiet",
+                # A unit name of its own per owner: helpers a previous owner left running
+                # keep ITS unit loaded, and systemd refuses to start that name again.
+                f"--unit={_UNIT}-{os.getpid()}-{int(time.time())}",
+                # Only the owner itself is stopped with the unit: the media helpers it
+                # starts (mpv, the detached `serve`, TorrServer) must outlive it.
+                "--property=KillMode=process",
+                # The owner starts players for this desktop session: give it this one's
+                # environment (display, audio, PATH), not the bare user manager's.
+                *(f"--setenv={name}" for name in os.environ if name.isidentifier()),
+                "--", *argv,
+            ],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             timeout=10,
         ).returncode  # fmt: skip
@@ -182,6 +209,84 @@ def connect(*, spawn: bool = True, timeout: float = _START_TIMEOUT_S) -> Client:
         raise OwnerIncompatible(str(hello.get("error") or "owner_incompatible"))
     client.info = hello
     return client
+
+
+def _current(client: Client) -> bool:
+    """Whether the owner runs this release. One left running across an upgrade is asked to
+    retire: it finishes its jobs and exits, and the next connection starts current code."""
+    if client.info.get("release") == __version__:
+        return True
+    with contextlib.suppress(OwnerUnavailable):
+        client.request("retire")
+    return False
+
+
+def run_job(
+    job: dict,
+    *,
+    on_json,
+    on_text,
+    on_panel=None,
+    answer=None,
+    timeout: float = _START_TIMEOUT_S,
+) -> int:
+    """Run `job` (`jobs.describe`) in the owner and relay its output: `on_json(obj)`,
+    `on_text(line)`, `on_panel(event)`; `answer(prompt) -> value` serves its prompts.
+    Returns the job's exit code. Ctrl-C cancels the job and still waits for its result."""
+    deadline = time.monotonic() + timeout
+    client: Client | None = None
+    while True:
+        # An owner of another release retires (it finishes its jobs first) and one on its
+        # way out drops the connection: until a job has started, trying again is safe.
+        try:
+            client = connect(timeout=timeout)
+            if not _current(client):
+                raise OwnerUnavailable("owner of another release is retiring")
+            ident = client.start("run", job=job)
+            first = client.receive(_REQUEST_TIMEOUT_S)
+            if first is None:
+                raise OwnerUnavailable("owner did not answer")
+            if first.get("id") == ident and first.get("error") == "owner_retiring":
+                raise OwnerUnavailable("owner is retiring")
+            break
+        except OwnerUnavailable:
+            if client is not None:
+                client.close()
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.1)
+    with client:
+        cancelled = False
+        pending: list[dict] = [first]
+        while True:
+            try:
+                message = pending.pop(0) if pending else client.receive(None)
+            except KeyboardInterrupt:
+                if cancelled:
+                    raise
+                cancelled = True
+                client.notify("cancel", job=ident)
+                continue
+            if message is None:
+                continue
+            if "event" not in message:
+                if message.get("id") != ident:
+                    continue
+                if not message.get("ok"):
+                    raise OwnerUnavailable(str(message.get("error") or "job refused"))
+                return int(message.get("exit", 1))
+            if message.get("job") != ident:
+                continue
+            kind = message["event"]
+            if kind == "json":
+                on_json(message.get("object"))
+            elif kind == "text":
+                on_text(str(message.get("line") or ""))
+            elif kind == "panel" and on_panel is not None:
+                on_panel(message.get("panel"))
+            elif kind == "prompt":
+                value = answer(message.get("ask") or {}) if answer is not None else None
+                client.notify("answer", job=ident, prompt=message.get("prompt"), value=value)
 
 
 def peek() -> dict | None:

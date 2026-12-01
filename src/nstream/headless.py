@@ -54,6 +54,9 @@ def typ_filter(args: argparse.Namespace) -> str | None:
     return None
 
 
+_log = log.get_logger("headless")
+
+
 def _emit_json(obj: dict) -> None:
     """Write one machine-readable JSON object to stdout (progress stays on stderr), through
     the shared scrubbing writer — it used to skip the url/token scrub."""
@@ -154,6 +157,34 @@ def run(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int:
         except api.IdUntranslated as e:
             _emit_json(failures.describe(e).payload())
             return 1
+
+
+def run_guarded(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int:
+    """`run` with the process-level guarantees of the command line: a cancellation, a
+    playback failure or an unexpected crash still ends in exactly one JSON error object
+    and the documented exit code. Used where no `cli._entry` wraps the job (ADR 0064)."""
+    from .playback import PlaybackError
+
+    try:
+        return run(cfg, args, opts)
+    except (KeyboardInterrupt, EOFError):
+        _emit_json({"ok": False, "error": "cancelled", "message": "operazione annullata"})
+        return 130
+    except PlaybackError as e:
+        _emit_json({"ok": False, "error": e.code, "message": str(e)})
+        return 1
+    except SystemExit as e:
+        return e.code if isinstance(e.code, int) else 1
+    except Exception:
+        _log.exception("crash non gestito")
+        _emit_json(
+            {
+                "ok": False,
+                "error": "internal",
+                "message": f"errore inatteso — dettagli in {log.log_path()}",
+            }
+        )
+        return 1
 
 
 def run_auto(cfg: Config, args: argparse.Namespace, opts: PlayOpts) -> int:

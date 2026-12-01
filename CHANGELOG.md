@@ -7,6 +7,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Changed
+
+- `--json` commands run in the session owner (ADR 0064, third stage): the command line
+  sends the parsed job and prints what the owner emits (`--watch` stays in-process, as
+  it reads stdin). Killing the client no longer stops the job. An owner that cannot be
+  reached is the new error `owner_unavailable`; there is no in-process fallback. After an
+  upgrade the running owner retires once idle and a current one takes over.
+
 ## [1.50.3] — 2026-12-02
 
 ### Fixed

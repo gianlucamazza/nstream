@@ -95,7 +95,7 @@ _BOTTOM = {"util", "log", "notices", "languages", "srt", "providers", "jobio"}
 # front-end may import; the daemon is orchestration and is only ever started as a module.
 _OWNER_TIERS = {
     "session_proto": {"util"},
-    "session_client": {"session_proto", "util", "log"},
+    "session_client": {"session_proto", "util", "log", "__version__"},
 }
 
 

@@ -18,7 +18,7 @@ def owner(tmp_path, monkeypatch):
     monkeypatch.delenv("LISTEN_FDS", raising=False)
     sock = sessiond.listener()
     assert sock is not None
-    instance = sessiond.Owner(sock, idle_exit_s=3600)
+    instance = sessiond.Owner(sock, idle_exit_s=3600, path=str(session_proto.socket_path()))
     thread = threading.Thread(target=instance.serve_forever, args=(0.02,), daemon=True)
     thread.start()
     yield instance
@@ -171,7 +171,7 @@ def test_concurrent_clients_start_exactly_one_owner(tmp_path, monkeypatch):
     def spawn() -> None:
         sock = sessiond.listener()
         assert sock is not None
-        instance = sessiond.Owner(sock, idle_exit_s=3600)
+        instance = sessiond.Owner(sock, idle_exit_s=3600, path=str(session_proto.socket_path()))
         started.append(instance)
         thread = threading.Thread(target=instance.serve_forever, args=(0.02,), daemon=True)
         threads.append(thread)
@@ -199,3 +199,202 @@ def test_no_owner_and_no_spawn_is_unavailable(tmp_path, monkeypatch):
     assert session_client.peek() is None
     with pytest.raises(session_client.OwnerUnavailable):
         session_client.connect(spawn=False)
+
+
+# -- jobs ---------------------------------------------------------------------------
+
+
+def _job(**args):
+    from nstream import jobs
+    from nstream.cli_args import build_parser
+    from nstream.config import PlayOpts
+
+    argv = ["--json"]
+    for key, value in args.items():
+        argv += [f"--{key.replace('_', '-')}"] + ([] if value is True else [str(value)])
+    opts = PlayOpts(True, False, None, None, False, False, interactive=False)
+    return jobs.describe(build_parser().parse_args(argv), opts)
+
+
+def _relay(job, **kw):
+    out = {"json": [], "text": [], "panel": []}
+    code = session_client.run_job(
+        job,
+        on_json=out["json"].append,
+        on_text=out["text"].append,
+        on_panel=out["panel"].append,
+        **kw,
+    )
+    return code, out
+
+
+@pytest.fixture
+def cfg_ok(monkeypatch):
+    from nstream import jobs
+    from nstream.config import Config
+
+    monkeypatch.setattr(jobs, "load", lambda: Config(torrentio_base="unused"))
+
+
+def test_a_json_command_runs_in_the_owner_and_prints_at_the_client(owner, cfg_ok, monkeypatch):
+    """The whole point of the stage: same object, same stderr line, same exit code — but
+    the command ran in the owner, not in the process that printed it."""
+    from nstream import headless, sessions
+
+    monkeypatch.setattr(
+        sessions, "current_cast",
+        lambda: sessions.Session("cast", "s1", "192.0.2.1", "Film", {"session_id": "s1"}),
+    )  # fmt: skip
+
+    def status(dev):
+        import sys
+
+        print("leggo lo stato", file=sys.stderr)
+        return {
+            "player_state": "PAUSED",
+            "position": 7.0,
+            "worker": threading.current_thread().name,
+        }
+
+    monkeypatch.setattr(sessions.caster, "status", status)
+    monkeypatch.setattr(sessions.remux, "live_alignment", lambda dev: None)
+    monkeypatch.setattr(sessions.state, "update_from_receiver", lambda *a, **k: None)
+    job = _job(status=True, session_id="s1")
+    code, out = _relay(job)
+    assert code == 0 and out["text"] == ["leggo lo stato"]
+    (obj,) = out["json"]
+    assert obj["player_state"] == "PAUSED" and obj["device"] == "192.0.2.1"
+    assert obj["worker"] == "nstream-job" and obj["notices"] == []
+    assert headless is not None
+
+
+def test_a_crashing_job_is_one_json_error_and_the_owner_survives(owner, cfg_ok, monkeypatch):
+    from nstream import headless
+
+    monkeypatch.setattr(headless, "run", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    code, out = _relay(_job(status=True))
+    assert code == 1 and out["json"][0]["error"] == "internal"
+    with session_client.connect(spawn=False) as client:
+        assert client.request("ping")["ok"] is True
+
+
+def test_a_job_prompt_is_answered_by_its_client(owner, cfg_ok, monkeypatch):
+    from nstream import headless, jobs
+
+    def run(cfg, args, opts):
+        took = opts.confirm("procedo?", False)
+        pick = opts.choose([("a", "A"), ("b", "B")], "> ")
+        headless._emit_json({"ok": True, "took": took, "pick": pick})
+        return 0
+
+    monkeypatch.setattr(headless, "run", run)
+    job = _job(status=True)
+    job["opts"]["interactive"] = True
+    asked = []
+
+    def answer(prompt):
+        asked.append(prompt["kind"])
+        return True if prompt["kind"] == "confirm" else 1
+
+    code, out = _relay(job, answer=answer)
+    assert code == 0 and asked == ["confirm", "menu"]
+    assert out["json"] == [{"ok": True, "took": True, "pick": "B"}]
+    assert jobs is not None
+
+
+def test_cancel_reaches_the_job_and_its_result_still_arrives(owner, cfg_ok, monkeypatch):
+    from nstream import headless, util
+
+    entered = threading.Event()
+
+    def run(cfg, args, opts):
+        entered.set()
+        while True:
+            util.check_cancelled()
+            threading.Event().wait(0.02)
+
+    monkeypatch.setattr(headless, "run", run)
+    with session_client.connect(spawn=False) as client:
+        ident = client.start("run", job=_job(status=True))
+        assert entered.wait(2)
+        client.notify("cancel", job=ident)
+        seen = []
+        while True:
+            message = client.receive(3)
+            assert message is not None
+            seen.append(message)
+            if message.get("id") == ident and "exit" in message:
+                break
+    assert seen[-1]["exit"] == 130
+    assert any(m.get("event") == "json" and m["object"]["error"] == "cancelled" for m in seen)
+
+
+def test_a_client_that_leaves_does_not_stop_its_job(owner, cfg_ok, monkeypatch):
+    """A killed client must not take playback with it: the job runs on to its end."""
+    from nstream import headless
+
+    release, done = threading.Event(), threading.Event()
+
+    def run(cfg, args, opts):
+        release.wait(3)
+        done.set()
+        return 0
+
+    monkeypatch.setattr(headless, "run", run)
+    client = session_client.connect(spawn=False)
+    client.start("run", job=_job(status=True))
+    client.close()
+    release.set()
+    assert done.wait(3)
+
+
+def test_a_malformed_job_is_refused(owner, cfg_ok):
+    for bad in ({}, {"args": {}, "opts": {"confirm": "x"}}, {"args": {"a": {"b": 1}}, "opts": {}}):
+        with session_client.connect(spawn=False) as client:
+            reply = client.request("run", job=bad)
+            assert reply["ok"] is False and reply["error"] == "usage"
+
+
+def test_an_owner_of_another_release_retires_when_idle(tmp_path, monkeypatch, cfg_ok):
+    """After an upgrade the old owner still runs old code: a newer client asks it to
+    retire, it exits once nothing runs, and the client talks to a current one."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    path = str(session_proto.socket_path())
+    started: list[sessiond.Owner] = []
+    releases = iter(["0.0.1", sessiond.__version__])
+
+    def spawn() -> None:
+        sock = sessiond.listener()
+        assert sock is not None
+        instance = sessiond.Owner(sock, idle_exit_s=3600, release=next(releases), path=path)
+        started.append(instance)
+        threading.Thread(target=instance.serve_forever, args=(0.02,), daemon=True).start()
+
+    monkeypatch.setattr(session_client, "_spawn", spawn)
+    code, out = _relay(_job(history=True))
+    assert len(started) == 2 and started[0]._stopping
+    assert code == 0 and out["json"][0]["action"] == "history"
+    started[1].stop()
+
+
+def test_an_owner_on_its_way_out_leaves_its_successor_socket_alone(tmp_path, monkeypatch):
+    """Found on a real run: the old owner's cleanup removed the socket file by NAME after
+    a new owner had already bound it, leaving a live owner nobody could reach."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    path = str(session_proto.socket_path())
+    old_sock = sessiond.listener()
+    assert old_sock is not None
+    old = sessiond.Owner(old_sock, idle_exit_s=3600, path=path)
+    os.unlink(path)  # the name is taken over while the old owner is still alive
+    new_sock = sessiond.listener()
+    assert new_sock is not None
+    new = sessiond.Owner(new_sock, idle_exit_s=3600, path=path)
+    thread = threading.Thread(target=new.serve_forever, args=(0.02,), daemon=True)
+    thread.start()
+    old.stop()
+    old.serve_forever(0.01)  # runs its exit path
+    with session_client.connect(spawn=False) as client:
+        assert client.request("ping")["ok"] is True
+    new.stop()
+    thread.join(2)
+    assert not os.path.exists(path)  # and each owner removes its own file

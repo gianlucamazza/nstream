@@ -25,7 +25,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from . import __version__, log, session_proto
+from . import __version__, jobio, jobs, log, session_proto, util
 
 _log = log.get_logger("sessiond")
 
@@ -34,7 +34,9 @@ MAX_CLIENTS = 32
 # A subscriber that does not take an event within this long is dropped: it resyncs from a
 # fresh snapshot when it reconnects, and the owner never blocks on one client.
 SEND_TIMEOUT_S = 0.5
-CAPABILITIES = ("snapshot", "subscribe")
+CAPABILITIES = ("snapshot", "subscribe", "run")
+# How long a job waits for its client to answer a prompt before backing out.
+PROMPT_TIMEOUT_S = 600.0
 # Session fields a client may see. A session record also holds process-private state
 # (stream results with debrid urls, sockets, pids): only this allowlist leaves the owner.
 PUBLIC_FIELDS = ("session_id", "kind", "title", "device", "type", "video_id", "state")
@@ -84,6 +86,57 @@ class _Client:
         self.decoder = session_proto.Decoder()
         self.greeted = False
         self.subscribed = False
+        # Job threads write to this client too: one writer at a time, and a failed write
+        # only marks it — the selector thread, which owns the connection table, drops it.
+        self.lock = threading.Lock()
+        self.dead = False
+
+
+class _Job(jobio.Sink):
+    """One running job: its output goes to the client that asked for it, its prompts are
+    answered by that client, and it backs out of a prompt when the client is gone."""
+
+    def __init__(self, owner: Owner, client: _Client, ident: object, interactive: bool):
+        self.owner = owner
+        self.client = client
+        self.ident = ident
+        self.interactive = interactive
+        self.cancelled = threading.Event()
+        self._answers: dict[int, object] = {}
+        self._answered = threading.Condition()
+        self._prompts = 0
+
+    def _event(self, kind: str, **fields) -> bool:
+        return self.owner.send(self.client, {"event": kind, "job": self.ident, **fields})
+
+    def json(self, obj: dict) -> None:
+        self._event("json", object=obj)
+
+    def text(self, line: str) -> None:
+        self._event("text", line=line)
+
+    def panel(self, event: dict) -> bool:
+        return self.interactive and self._event("panel", panel=event)
+
+    def ask(self, prompt: dict) -> object:
+        with self._answered:
+            self._prompts += 1
+            number = self._prompts
+        if not self._event("prompt", prompt=number, ask=prompt):
+            return None
+        deadline = time.monotonic() + PROMPT_TIMEOUT_S
+        with self._answered:
+            while number not in self._answers:
+                if self.client.dead or self.cancelled.is_set() or time.monotonic() > deadline:
+                    return None
+                self._answered.wait(0.2)
+            return self._answers.pop(number)
+
+    def answer(self, number: object, value: object) -> None:
+        with self._answered:
+            if isinstance(number, int) and not isinstance(number, bool):
+                self._answers[number] = value
+                self._answered.notify_all()
 
 
 def peer_uid(sock: socket.socket) -> int | None:
@@ -103,13 +156,23 @@ class Owner:
         *,
         idle_exit_s: float = IDLE_EXIT_S,
         now: Callable[[], float] = time.monotonic,
+        release: str = __version__,
+        path: str | None = None,
     ):
         self.listener = listener
+        self.release = release
+        # The socket file this owner bound (None when inherited from systemd): identified
+        # by inode, so an owner on its way out never removes the file of its successor.
+        self._path = path
+        self._inode = os.stat(path).st_ino if path else None
         self.sessions = Sessions()
         self.idle_exit_s = idle_exit_s
         self._now = now
         self._selector = selectors.DefaultSelector()
         self._clients: dict[socket.socket, _Client] = {}
+        self._jobs: dict[tuple[int, object], _Job] = {}
+        self._jobs_lock = threading.Lock()
+        self._retiring = False
         self._idle_since = now()
         self._stopping = False
         listener.setblocking(False)
@@ -125,9 +188,21 @@ class Owner:
             while not self._stopping:
                 self.step(poll_s)
         finally:
+            # Leave in this order: take the name away while it is still provably ours,
+            # then stop listening — a client that finds no socket starts a new owner.
+            self._release_path()
+            with contextlib.suppress(OSError):
+                self.listener.close()
             for sock in list(self._clients):
                 self._drop(sock)
             self._selector.close()
+
+    def _release_path(self) -> None:
+        if not self._path:
+            return
+        with contextlib.suppress(OSError):
+            if os.stat(self._path).st_ino == self._inode:
+                os.unlink(self._path)
 
     def step(self, timeout: float) -> None:
         for key, _ in self._selector.select(timeout):
@@ -136,9 +211,16 @@ class Owner:
                 self._accept()
             elif isinstance(sock, socket.socket):
                 self._read(sock)
-        if self._clients or len(self.sessions):
+        for client in [c for c in self._clients.values() if c.dead]:
+            self._drop(client.sock)
+        with self._jobs_lock:
+            busy = bool(self._jobs)
+        if self._clients or busy or len(self.sessions):
             self._idle_since = self._now()
-        elif self._now() - self._idle_since >= self.idle_exit_s:
+            if self._retiring and not busy and not len(self.sessions):
+                _log.info("sessiond: sostituito da una versione più recente → esco")
+                self._stopping = True
+        elif self._retiring or self._now() - self._idle_since >= self.idle_exit_s:
             _log.info("sessiond: nessuna sessione né client → esco")
             self._stopping = True
 
@@ -166,13 +248,26 @@ class Owner:
         with contextlib.suppress(OSError):
             sock.close()
 
-    def _send(self, client: _Client, message: dict) -> bool:
-        try:
-            client.sock.sendall(session_proto.encode(message))
-            return True
-        except (OSError, session_proto.ProtocolError):
-            self._drop(client.sock)
+    def send(self, client: _Client, message: dict) -> bool:
+        """Thread-safe write. A client that cannot take it is marked dead and dropped by
+        the selector thread; the caller just learns it did not arrive."""
+        if client.dead:
             return False
+        try:
+            data = session_proto.encode(message)
+        except session_proto.ProtocolError:
+            _log.warning("sessiond: messaggio troppo grande, non inviato")
+            return False
+        with client.lock:
+            try:
+                client.sock.sendall(data)
+                return True
+            except OSError:
+                client.dead = True
+                return False
+
+    def _send(self, client: _Client, message: dict) -> bool:
+        return self.send(client, message)
 
     def _read(self, sock: socket.socket) -> None:
         client = self._clients.get(sock)
@@ -208,7 +303,7 @@ class Owner:
                     **reply,
                     "ok": True,
                     "version": list(session_proto.VERSION),
-                    "release": __version__,
+                    "release": self.release,
                     "capabilities": list(CAPABILITIES),
                     "pid": os.getpid(),
                 },
@@ -223,8 +318,55 @@ class Owner:
             # change in between, so no delta is missed and none precedes the snapshot.
             client.subscribed = True
             self._send(client, {**reply, "ok": True, **self.sessions.snapshot()})
+        elif op == "run":
+            self._start_job(client, message)
+        elif op == "answer":
+            job = self._job_of(client, message.get("job"))
+            if job is not None:
+                job.answer(message.get("prompt"), message.get("value"))
+        elif op == "cancel":
+            job = self._job_of(client, message.get("job"))
+            if job is not None:
+                job.cancelled.set()
+            self._send(client, {**reply, "ok": job is not None})
+        elif op == "retire":
+            # A client of a newer release found this owner: finish what runs, then go, so
+            # the next client starts current code. Nothing is interrupted.
+            self._retiring = True
+            self._send(client, {**reply, "ok": True})
         else:
             self._send(client, {**reply, "ok": False, "error": "unknown_op"})
+
+    # -- jobs -------------------------------------------------------------------------
+
+    def _job_of(self, client: _Client, ident: object) -> _Job | None:
+        with self._jobs_lock:
+            return self._jobs.get((id(client), ident))
+
+    def _start_job(self, client: _Client, message: dict) -> None:
+        ident = message.get("id")
+        payload = message.get("job")
+        parsed = None if self._retiring else jobs.parse(payload)
+        if parsed is None or not isinstance(payload, dict):
+            error = "owner_retiring" if self._retiring else "usage"
+            self._send(client, {"id": ident, "ok": False, "error": error})
+            return
+        job = _Job(self, client, ident, bool(parsed[1].get("interactive")))
+        with self._jobs_lock:
+            self._jobs[(id(client), ident)] = job
+        util.context_thread(self._run_job, job, payload, name="nstream-job").start()
+
+    def _run_job(self, job: _Job, payload: dict) -> None:
+        code = 1
+        try:
+            with jobio.bind(job):
+                code = jobs.run(payload, ask=job.ask, cancelled=job.cancelled.is_set)
+        except BaseException:  # noqa: BLE001 — a job never takes the owner down
+            _log.exception("sessiond: job terminato in modo anomalo")
+        finally:
+            with self._jobs_lock:
+                self._jobs.pop((id(job.client), job.ident), None)
+            self.send(job.client, {"id": job.ident, "ok": True, "exit": code})
 
     def publish(self, event: str, revision: int, session: dict | None = None) -> None:
         """Fan a session change out to the subscribers (public fields only)."""
@@ -295,13 +437,7 @@ def main() -> int:
         return 0 if session_proto.socket_path().exists() else 1
     inherited = os.environ.get("LISTEN_FDS") == "1"
     _log.info("sessiond %s avvio (pid=%d)", __version__, os.getpid())
-    try:
-        Owner(sock).serve_forever()
-    finally:
-        sock.close()
-        if not inherited:
-            with contextlib.suppress(OSError):
-                os.unlink(session_proto.socket_path())
+    Owner(sock, path=None if inherited else str(session_proto.socket_path())).serve_forever()
     return 0
 
 

@@ -1160,12 +1160,31 @@ def test_pick_meta_alt_c_sets_cast(monkeypatch):
 def test_dispatch_json_skips_clear(monkeypatch):
     seen = {}
     monkeypatch.setattr(cli, "_clear", lambda: seen.update(cleared=True))
-    monkeypatch.setattr(cli.headless, "run", lambda cfg, args, opts: 0)
+    monkeypatch.setattr(cli, "_run_in_owner", lambda args, opts: seen.update(owner=True) or 0)
     opts = cli.PlayOpts(
         auto=True, cast=False, sub_mode=None, sub_lang=None, history=False, autoplay=False
     )
     assert cli._dispatch(CFG, argparse.Namespace(json=True), opts) == 0
-    assert "cleared" not in seen
+    assert "cleared" not in seen and seen["owner"]
+
+
+def test_json_watch_stays_in_this_process(monkeypatch):
+    """The observation stream reads this process's stdin: it is not a job for the owner."""
+    monkeypatch.setattr(cli, "_run_in_owner", lambda *a: pytest.fail("watch sent to the owner"))
+    monkeypatch.setattr(cli.headless, "run", lambda cfg, args, opts: 7)
+    opts = cli.PlayOpts(
+        auto=True, cast=False, sub_mode=None, sub_lang=None, history=False, autoplay=False
+    )
+    assert cli._dispatch(CFG, argparse.Namespace(json=True, watch=True), opts) == 7
+
+
+def test_an_unreachable_owner_is_a_json_error_not_a_fallback(capsys):
+    """ADR 0064: one runtime mode. A `--json` command never runs in-process instead."""
+    opts = cli.PlayOpts(
+        auto=True, cast=False, sub_mode=None, sub_lang=None, history=False, autoplay=False
+    )
+    assert cli._dispatch(CFG, argparse.Namespace(json=True, status=True), opts) == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "owner_unavailable"
 
 
 def test_main_movies_series_mutually_exclusive(monkeypatch):

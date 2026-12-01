@@ -83,6 +83,18 @@ def _no_real_castbridge(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_session_owner(monkeypatch):
+    """No test may start a session owner process (a systemd unit on the developer's
+    machine). Owner tests run one in a thread and replace this spawn themselves."""
+    from nstream import session_client
+
+    def refuse():
+        raise OSError("tests must not spawn a session owner")
+
+    monkeypatch.setattr(session_client, "_spawn", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_runtime_lookup(monkeypatch, request):
     """The duration vetting (ADR 0028) asks Cinemeta for the title's runtime on every play
     path. Unmocked, that is a REAL HTTP request from a unit test — slow, flaky offline, and
