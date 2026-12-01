@@ -25,7 +25,7 @@ checkdepends=('python-pytest')
 install="$pkgname.install"
 # GitHub auto-generated source tarball (directory inside: nstream-$pkgver).
 source=("$pkgname-$pkgver.tar.gz::https://github.com/gianlucamazza/nstream/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('914ca773c8a3f712f7d81a5f9252fd04ac7b8ee45abcac77cc380f6abcfca060')
 
 build() {
   cd "$pkgname-$pkgver"
