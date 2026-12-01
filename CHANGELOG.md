@@ -7,6 +7,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Changed
+
+- Panel presentation and prompts are transportable (ADR 0064, second stage): a job without
+  a terminal sends its panel rows and detail lines to its sink, and `tui_output.apply`
+  redraws them on the client's panel; `prompts` carries confirmations and menus as two
+  plain shapes answered by index, so a stream, its url or a device record never leaves
+  the job. Nothing uses them across processes yet: behaviour is unchanged.
+
 ## [1.50.1] — 2026-12-02
 
 ### Changed

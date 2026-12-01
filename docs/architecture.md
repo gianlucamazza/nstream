@@ -41,6 +41,10 @@ Also: `__main__.py` (module entry), `nstream.lua` (mpv next-episode overlay).
   `session_client.connect` reaches or starts it. `session_proto` is the private wire format
   (`$XDG_RUNTIME_DIR/nstream/control.sock`, 0600 in a 0700 dir, peer uid checked). Sessions
   move into it step by step; until then no front-end starts it.
+- Job I/O (ADR 0064): `jobio` binds a job's JSON, stderr lines and panel events to a
+  context sink; `tui_output.apply` replays panel events on a client panel; `prompts` builds
+  the injected prompt callables over an `Ask` channel (index answers only). Job work on
+  another thread starts through `util.context_thread`.
 - Terminal ownership: `tui_output` stays below frontend code and imports only foundation modules;
   domains publish presentation updates through `ui`. `tui_cast` is frontend orchestration, never
   imported by delivery domains. `util.cancel_scope` provides cooperative startup cancellation.

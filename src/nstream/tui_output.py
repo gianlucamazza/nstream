@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
-from . import log
+from . import jobio, log
 
 _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -175,7 +175,18 @@ def enabled() -> bool:
 def publish(event: Update) -> bool:
     panel = current()
     if not enabled() or panel is None:
-        return False
+        # No terminal here: the job may run for a client that has one (ADR 0064).
+        sink = jobio.current()
+        return sink is not None and sink.panel(
+            {
+                "kind": "update",
+                "activity": event.activity,
+                "text": plain(event.text),
+                "state": event.state,
+                "completed": event.completed,
+                "total": event.total,
+            }
+        )
     panel.update(event)
     render()
     return True
@@ -184,15 +195,56 @@ def publish(event: Update) -> bool:
 def detail(text: str, *, warning: bool = False, row: str = "") -> bool:
     panel = current()
     if not enabled() or panel is None:
-        return False
+        sink = jobio.current()
+        return sink is not None and sink.panel(
+            {"kind": "detail", "text": plain(text), "warning": warning, "row": row}
+        )
+    _add_detail(panel, plain(text), warning, row)
+    render()
+    return True
+
+
+def _add_detail(panel: Panel, value: str, warning: bool, row: str) -> None:
     with panel.lock:
-        value = plain(text)
         if not panel.details or panel.details[-1] != value:
             panel.details.append(value)
         if warning:
             panel.notice, panel.notice_row = value, row
+
+
+def apply(panel: Panel, event: dict) -> None:
+    """Apply a presentation event forwarded from a job running elsewhere to the local
+    `panel`: the inverse of what `publish` and `detail` send to a job sink."""
+    if event.get("kind") == "update":
+        panel.update(
+            Update(
+                str(event.get("activity") or "activity"),
+                plain(str(event.get("text") or "")),
+                str(event.get("state") or "working"),
+                event.get("completed"),
+                event.get("total"),
+            )
+        )
+    elif event.get("kind") == "detail":
+        _add_detail(
+            panel,
+            plain(str(event.get("text") or "")),
+            bool(event.get("warning")),
+            str(event.get("row") or ""),
+        )
+    else:
+        return
     render()
-    return True
+
+
+@contextlib.contextmanager
+def forwarded() -> Iterator[None]:
+    """Inside a job bound to an interactive sink: notices are presented through the
+    forwarded panel (as `session()` does for a local terminal) instead of stderr."""
+    from . import notices
+
+    with notices.presentation(notice):
+        yield
 
 
 def notice(text: str, level: str, row: str = "") -> bool:

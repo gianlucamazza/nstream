@@ -30,14 +30,30 @@ class Sink:
     def text(self, line: str) -> None:  # pragma: no cover - interface
         raise NotImplementedError
 
+    def panel(self, event: dict) -> bool:
+        """A presentation event for an interactive panel (`tui_output`): a row update or a
+        detail line, already redacted. False = this job's client has no panel, so the
+        caller falls back to its plain stderr line, exactly as a non-interactive run."""
+        return False
+
 
 class Capture(Sink):
-    """Keeps a job's output in order: `objects` (JSON) and `lines` (stderr text)."""
+    """Keeps a job's output in order: `objects` (JSON), `lines` (stderr text) and, when
+    `interactive`, the panel `events`."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, interactive: bool = False) -> None:
         self.objects: list[dict] = []
         self.lines: list[str] = []
+        self.events: list[dict] = []
+        self.interactive = interactive
         self._lock = threading.Lock()
+
+    def panel(self, event: dict) -> bool:
+        if not self.interactive:
+            return False
+        with self._lock:
+            self.events.append(event)
+        return True
 
     def json(self, obj: dict) -> None:
         with self._lock:
@@ -120,7 +136,7 @@ def bind(sink: Sink) -> Iterator[Sink]:
 
 
 @contextlib.contextmanager
-def capture() -> Iterator[Capture]:
-    with bind(Capture()) as sink:
+def capture(*, interactive: bool = False) -> Iterator[Capture]:
+    with bind(Capture(interactive=interactive)) as sink:
         assert isinstance(sink, Capture)
         yield sink

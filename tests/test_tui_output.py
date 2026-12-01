@@ -177,3 +177,55 @@ def test_panel_states_each_fact_once(terminal):
         assert not any(line.startswith("! ") for line in panel.lines(80, 13))
         assert "audio ita non disponibile (casto eng)" in panel.details
         assert ui.activity("source", "Torrentio", state="done") is True
+
+
+def test_a_forwarded_job_renders_the_same_panel(terminal):
+    """ADR 0064: a job running without a terminal sends its presentation to its sink;
+    applied to the client's panel it gives exactly the rows a local run draws."""
+    from nstream import jobio
+
+    def job() -> None:
+        ui.progress_done("fonti: 4/4 con risultati", activity="streams")
+        ui.activity("source", "Torrentio · 1080p", state="done")
+        ui.activity("audio", "English · Italiano non disponibile", state="warn")
+        notices.emit("audio ita non disponibile (casto eng)", code="audio_lang_absent", row="audio")
+        ui.status("Preparazione", kind="tv")
+        ui.message("nstream: diretta non disponibile: spazio su disco")
+        notices.emit("sottotitoli ita dal file", row="subs")
+
+    local = tui_output.Panel("Film", "TV")
+    with tui_output.focus(local):
+        job()
+
+    monkey_stream, tui_output._stream = tui_output._stream, None  # the job has no terminal
+    try:
+        with (
+            jobio.capture(interactive=True) as sink,
+            tui_output.forwarded(),
+            notices.capture() as bag,
+        ):
+            job()
+    finally:
+        tui_output._stream = monkey_stream
+    assert sink.lines == [] and len(bag) == 2  # nothing fell back to stderr; capture intact
+    remote = tui_output.Panel("Film", "TV")
+    with tui_output.focus(remote):
+        for event in sink.events:
+            tui_output.apply(remote, event)
+    assert remote.lines(80, 13) == local.lines(80, 13)
+    assert list(remote.details) == list(local.details)
+
+
+def test_a_job_for_a_plain_client_keeps_its_stderr_lines():
+    """No panel on the client (a `--json` run): presentation falls back to the same plain
+    stderr lines as today, which the sink carries as text."""
+    from nstream import jobio
+
+    assert not tui_output.enabled()
+    with jobio.capture() as sink:
+        assert ui.activity("source", "Torrentio", state="done") is False
+        ui.status("scelto Torrentio", kind="play")
+        notices.emit("audio ita non disponibile")
+    assert sink.events == []
+    assert any("scelto Torrentio" in line for line in sink.lines)
+    assert "nstream: audio ita non disponibile" in sink.lines
