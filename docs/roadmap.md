@@ -22,6 +22,7 @@ date, or reject via a superseding ADR.
 | [0013](adr/0013-custom-cast-receiver.md) | Custom CAF receiver | Would reduce Tier-2 remux and unlock track switching. Large external build; remains **Proposed**. |
 | [0040](adr/0040-subtitles-off-the-start-path.md) | Subtitles off the cast start path | Embedded text track first; alignment from the producer pass after the start; `--sub-shift` during the cast. Phase 0: three gates on the TV. |
 | [0045](adr/0045-philips-cast-volume-and-hevc-delivery.md) | Philips Cast volume + HEVC delivery | Volume CLI contract shipped (Phase 0). Phase 1 CODE: LAN Range-proxy of a remote url (`cast_lan_proxy`, default on); video native; Matroska still `-c copy` to MP4. Open: OSD photo table, board HEVC playback HEAD, JointSpace pairing. No remux-720 default. |
+| [0063](adr/0063-recover-truncated-live-production.md) | Recover a truncated live production | Append in the same generation; `serve` withholds `ENDLIST` until completion. Phase 0: the receiver must cross `EXT-X-DISCONTINUITY` in a growing playlist. |
 
 ## Possible product extensions
 
