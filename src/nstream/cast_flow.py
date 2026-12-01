@@ -657,7 +657,9 @@ def run_cast(
             safety_sub_lang = target_lang
         # The audio fact is known here; the safety-net subtitle outcome is not, and is
         # reported by `subs.report_safety_subs` below (same rule as the local path).
-        notices.emit(f"audio {target_lang} non disponibile{real}", code="audio_lang_absent")
+        notices.emit(
+            f"audio {target_lang} non disponibile{real}", code="audio_lang_absent", row="audio"
+        )
 
     notice: str | None = notice_defer
     reencoded = False
@@ -772,7 +774,7 @@ def run_cast(
                 sub_paths, sub_lang, pending_subs = (), embedded[1], None
                 embedded_used = True
                 subs.report_embedded(embedded[1])
-                notices.emit(f"sottotitoli {embedded[1]} dal file")
+                notices.emit(f"sottotitoli {embedded[1]} dal file", row="subs")
             if live_delivery is None and st.full_refusal:
                 raise CastRemuxInfeasible(f"{st.full_refusal}; la diretta non è partita")
         if needs_remux and live_delivery is None:

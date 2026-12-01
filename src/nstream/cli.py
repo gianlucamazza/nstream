@@ -221,8 +221,8 @@ def _play_video(
     with tempfile.TemporaryDirectory(prefix="nstream-", dir=runtime) as work_dir:
         start = state.resume_position(cfg, video_id) if opts.history else None
         name_line = next(iter((chosen.get("name") or "").splitlines()), "") or "sorgente"
-        ui.activity("source", name_line, state="done")
-        ui.status(f"scelto {name_line}", kind="play")
+        if not ui.activity("source", name_line, state="done"):
+            ui.status(f"scelto {name_line}", kind="play")
         notice: str | None = None
         if device is not None:
             pos, dur, advance, notice = _play_on_cast(

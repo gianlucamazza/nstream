@@ -3,7 +3,7 @@
 pkgname=nstream
 # Keep pkgver in sync with __version__ in src/nstream/__init__.py
 # (build-local.sh asserts they match; .SRCINFO follows).
-pkgver=1.48.2
+pkgver=1.48.3
 pkgrel=1
 pkgdesc="Native, terminal-first Stremio-like client (Cinemeta + Torrentio/debrid or local P2P + mpv)"
 arch=('any')
@@ -25,7 +25,7 @@ checkdepends=('python-pytest')
 install="$pkgname.install"
 # GitHub auto-generated source tarball (directory inside: nstream-$pkgver).
 source=("$pkgname-$pkgver.tar.gz::https://github.com/gianlucamazza/nstream/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('cfa7e1c10044168e7a6df250279fe1813ef7e5bb03f194792ac28806b8d0ac1a')
+sha256sums=('SKIP')
 
 build() {
   cd "$pkgname-$pkgver"

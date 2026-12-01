@@ -409,9 +409,10 @@ def message(msg: str) -> None:
         print(msg, file=sys.stderr)
 
 
-def activity(key: str, text: str, *, state: str = "working") -> None:
-    """Optional structured metadata for an interactive panel; silent in headless mode."""
-    tui_output.publish(tui_output.Update(key, text, state))
+def activity(key: str, text: str, *, state: str = "working") -> bool:
+    """Optional structured metadata for an interactive panel; silent in headless mode.
+    True when a panel took it, so a caller can skip the stderr line saying the same."""
+    return tui_output.publish(tui_output.Update(key, text, state))
 
 
 def progress(

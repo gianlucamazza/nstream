@@ -53,8 +53,9 @@ _CHUNK = 256 * 1024
 # Per socket operation. Short enough that a stalled upstream fails while the bounded
 # ffprobe (6 s read) is still listening, long enough for a debrid's first byte.
 _UPSTREAM_TIMEOUT = 10.0
-# A long read (a whole film for the live producer) survives this many upstream drops: the
-# proxy re-requests the rest with a Range from the last byte it delivered.
+# A long read (a whole film for the live producer) survives upstream drops: the proxy
+# re-requests the rest with a Range from the last byte it delivered. This many CONSECUTIVE
+# failures (no byte delivered in between) end it; a paused producer is reset once per pause.
 _RESUME_TRIES = 3
 _CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 _RANGE = re.compile(r"bytes=(\d+)-(\d*)$")
@@ -457,6 +458,7 @@ def copy_body(
             resp.close()
             return
         sent += len(chunk)
+        tries = 0
 
 
 def discard(resp, n: int) -> int:

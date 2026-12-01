@@ -27,13 +27,16 @@ class Notice:
 
 _lock = threading.Lock()
 _bags: list[list[Notice]] = []
-_present: Callable[[str, str], bool] | None = None
+_present: Callable[[str, str, str], bool] | None = None
 
 
-def emit(text: str, *, code: str = "", level: str = "warn", render: str | None = None) -> None:
+def emit(
+    text: str, *, code: str = "", level: str = "warn", render: str | None = None, row: str = ""
+) -> None:
     """Print `render` (default `nstream: <text>`) on stderr, and collect the notice for every
-    active `capture()`."""
-    if _present is None or not _present(text, level):
+    active `capture()`. `row` names the interactive panel row that states the same fact, so
+    a frontend showing that row does not repeat it; stderr and the capture are unchanged."""
+    if _present is None or not _present(text, level, row):
         print(render if render is not None else f"nstream: {text}", file=sys.stderr)
     with _lock:
         for bag in _bags:
@@ -41,7 +44,7 @@ def emit(text: str, *, code: str = "", level: str = "warn", render: str | None =
 
 
 @contextmanager
-def presentation(sink: Callable[[str, str], bool]) -> Iterator[None]:
+def presentation(sink: Callable[[str, str, str], bool]) -> Iterator[None]:
     """Temporarily offer notices to a frontend without changing their capture contract."""
     global _present
     previous, _present = _present, sink

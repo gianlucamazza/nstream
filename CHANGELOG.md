@@ -7,6 +7,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.48.3] — 2026-12-01
+
+### Fixed
+
+- Count consecutive failures, not the whole film, against the upstream resume budget: a
+  live producer is reset once per pause and a long film exhausted the three tries.
+- State each fact once on the interactive panel: no `Fonti ✓ fonti: …`, no notice line
+  repeating what the Audio or Sottotitoli row says, and the chosen source only as
+  `Sorgente` instead of a `Stato` line left in progress.
+
 ## [1.48.2] — 2026-12-01
 
 ### Fixed

@@ -82,6 +82,7 @@ class Panel:
     rows: dict[str, Update] = field(default_factory=dict)
     details: deque[str] = field(default_factory=lambda: deque(maxlen=100))
     notice: str = ""
+    notice_row: str = ""  # the row stating the same fact as `notice` (shown once)
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     def update(self, event: Update) -> None:
@@ -116,6 +117,8 @@ class Panel:
                 ):
                     continue  # completed startup work belongs in Details once playback starts
                 text = event.text
+                if text.casefold().startswith(f"{labels[key].casefold()}: "):
+                    text = text[len(labels[key]) + 2 :]  # the label already says it
                 if event.total and event.total > 0 and event.completed is not None:
                     text += f" · {max(0, min(100, event.completed / event.total * 100)):.0f}%"
                 marker = {"working": "…", "done": "✓", "warn": "!", "fail": "×"}.get(
@@ -130,11 +133,13 @@ class Panel:
                 else:
                     footer.append(part)
             footer = footer[:2]
-            room = max(0, height - 3 - len(footer) - bool(self.notice))
+            # A fact its own row already states is not said twice (it stays in Details).
+            notice = "" if self.notice_row in self.rows else self.notice
+            room = max(0, height - 3 - len(footer) - bool(notice))
             body = rows[:room]
             lines = [title, "─" * width, *body]
-            if self.notice:
-                lines.append(f"! {self.notice}")
+            if notice:
+                lines.append(f"! {notice}")
             lines += ["─" * width, *footer]
             if height < 6:
                 lines = [title, *(rows[: max(0, height - 2)]), self.footer]
@@ -176,7 +181,7 @@ def publish(event: Update) -> bool:
     return True
 
 
-def detail(text: str, *, warning: bool = False) -> bool:
+def detail(text: str, *, warning: bool = False, row: str = "") -> bool:
     panel = current()
     if not enabled() or panel is None:
         return False
@@ -185,13 +190,13 @@ def detail(text: str, *, warning: bool = False) -> bool:
         if not panel.details or panel.details[-1] != value:
             panel.details.append(value)
         if warning:
-            panel.notice = value
+            panel.notice, panel.notice_row = value, row
     render()
     return True
 
 
-def notice(text: str, level: str) -> bool:
-    return detail(text, warning=level in {"warn", "fail"})
+def notice(text: str, level: str, row: str = "") -> bool:
+    return detail(text, warning=level in {"warn", "fail"}, row=row)
 
 
 def render(*, force: bool = False) -> None:

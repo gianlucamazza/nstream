@@ -156,3 +156,24 @@ def test_unscoped_library_output_uses_visible_panel(terminal):
         # A third-party thread has no copied task context, but must not print over the panel.
         Context().run(console.write, "Avviso della libreria\n")
     assert "Avviso della libreria" in panel.details
+
+
+def test_panel_states_each_fact_once(terminal):
+    """2026-12-01 panel: `Fonti ✓ fonti: 4/4`, the audio warning as a row AND as the notice
+    line, the chosen source as `Sorgente` AND `Stato`. A row never repeats its label, and a
+    notice a warning row already states stays in Details only."""
+    panel = tui_output.Panel("Film")
+    with tui_output.focus(panel):
+        ui.progress_done("fonti: 4/4 con risultati", activity="streams")
+        ui.activity("audio", "English · Italiano non disponibile", state="warn")
+        notices.emit("audio ita non disponibile (casto eng)", code="audio_lang_absent", row="audio")
+        notices.emit("nessun sottotitolo nelle lingue preferite", row="subs")
+        lines = panel.lines(80, 13)
+        assert any(line.split() == ["Fonti", "✓", "4/4", "con", "risultati"] for line in lines)
+        assert not any("casto eng" in line for line in lines)
+        # No `subs` row says it yet: the notice is the only place the miss is visible.
+        assert "! nessun sottotitolo nelle lingue preferite" in lines
+        ui.activity("subs", "Non trovati", state="warn")
+        assert not any(line.startswith("! ") for line in panel.lines(80, 13))
+        assert "audio ita non disponibile (casto eng)" in panel.details
+        assert ui.activity("source", "Torrentio", state="done") is True

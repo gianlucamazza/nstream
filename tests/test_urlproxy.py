@@ -497,3 +497,19 @@ def test_upstream_reset_is_a_drop_not_a_departed_client(monkeypatch):
     out: list[bytes] = []
     urlproxy.copy_body(_ResetOnce([b"ab", ConnectionResetError()]), out.append, "u", None, True, 4)
     assert b"".join(out) == b"abcd" and seen == ["bytes=2-"]
+
+
+def test_resume_budget_counts_consecutive_failures_not_the_whole_film(monkeypatch):
+    """A film-long read is paused and reset many times (once per producer pause). The
+    budget bounds a source that stays down, not the number of drops a healthy one
+    survives: every delivered byte renews it."""
+    n = urlproxy._RESUME_TRIES + 2
+    bodies = [_ResetOnce([bytes([65 + i]), ConnectionResetError()]) for i in range(n)]
+    bodies.append(_ResetOnce([b"z"]))
+    for b in bodies[1:]:
+        b.status = 206
+    rest = iter(bodies[1:])
+    monkeypatch.setattr(urlproxy, "open_upstream", lambda url, method, rng: next(rest))
+    out: list[bytes] = []
+    urlproxy.copy_body(bodies[0], out.append, "u", None, True, n + 1)
+    assert b"".join(out) == bytes(range(65, 65 + n)) + b"z"

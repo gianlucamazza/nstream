@@ -55,7 +55,7 @@ def report_safety_subs(pick: SubsPick, lang: str | None) -> None:
     itself, so nothing is printed for them here.
     """
     if lang and pick.paths:
-        notices.emit(f"sottotitoli {lang} attivati")
+        notices.emit(f"sottotitoli {lang} attivati", row="subs")
 
 
 def report_embedded(lang: str) -> None:
@@ -236,7 +236,7 @@ def _pick(
         notices.emit(f"{e}")
         return SubsPick()
     if not subs:
-        notices.emit("nessun sottotitolo")
+        notices.emit("nessun sottotitolo", row="subs")
         return SubsPick()
     langs = [lang] if lang else cfg.subtitle_langs
     pref = {code: i for i, code in enumerate(langs)}
@@ -261,7 +261,7 @@ def _pick(
     # (ADR 0020) runs later, against the local media file, in align_local().
     pick = _choose(subs, pref, work_dir)
     if pick is None:
-        notices.emit("nessun sottotitolo nelle lingue preferite")
+        notices.emit("nessun sottotitolo nelle lingue preferite", row="subs")
         return SubsPick()
     return pick
 
