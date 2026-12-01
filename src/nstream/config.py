@@ -118,7 +118,7 @@ class Config:
     # before.
     cast_remux: bool = True
     # ADR 0039: the Tier-2 conversion streams a live HLS-TS playlist the TV starts in
-    # seconds (stereo AAC); the complete-file remux above is the fallback. Off → always the
+    # seconds (stereo AAC); HEVC skips TS and uses MP4 (ADR 0062). Off → always the
     # complete file (keeps multichannel AAC, costs the whole download before the start).
     cast_live: bool = True
     # ADR 0045 Phase 1: a remote debrid url is Range-served from the host LAN (video

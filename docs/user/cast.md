@@ -90,7 +90,7 @@ flowchart TD
 | ------- | ----- | -------- | ---- |
 | **Direct DMR** (castbridge/catt) | Instant stream | Full video (HEVC/4K/HDR) if codec ok | Needs DMR-decodable **audio** (AAC/…) |
 | **LAN Range-proxy** (ADR 0045) | Instant (same LOAD) | Native video; TV pulls the host | Default for a remote debrid url (`cast_lan_proxy`) |
-| **Tier-2 live** (ADR 0039/0053) | Progressive HLS-TS | Video copy; audio → AAC stereo | Retains the generation; disk budget checked before and during production |
+| **Tier-2 live** (ADR 0039/0053/0062) | Progressive HLS-TS | H.264 video copy; audio → AAC stereo | HEVC excluded; retains the generation; disk budget checked before and during production |
 | **Tier-2 remux** (ADR 0005) | Prepare wait (download whole file) | Video copy; audio → AAC (multichannel) | Disk + time; fallback, or `cast_live: false` |
 | **Mirror** (ADR 0006/0015/0023) | Instant | 1080p SDR (HDR→SDR) | Needs openscreen sender + Hyprland/PipeWire |
 
@@ -119,11 +119,14 @@ when only Dolby/DTS exist and `cast_remux` is on, the host remuxes (video `-c co
 - `cast_mirror_over_remux_gb` (default 10) — auto-switch to mirror when remux would be large
   (ADR 0015), if the mirror binary is available
 
-With `cast_live` on (default) the conversion is streamed: the TV starts on the first
+With `cast_live` on (default), eligible conversion is streamed: the TV starts on the first
 segments, in stereo AAC (5.1 AAC stalls the receiver over HLS). Headless `ok: true` on that
 path requires the receiver to enter PLAYING/PAUSED/BUFFERING — a playlist GET is not a start
-(ADR 0044). Dual-layer Dolby Vision (enhancement layer) and a first segment the DMR cannot
-decode skip live. The complete-file remux is the fallback when the live start fails. JSON
+(ADR 0044). HEVC skips live: Google does not support HEVC inside MPEG-TS, even when a
+receiver initially plays it (ADR 0062). It uses the complete MP4 remux with `hvc1`, keeping
+the native resolution and HDR; preparation downloads the whole file and can take minutes.
+Dual-layer Dolby Vision (enhancement layer) and a first segment the DMR cannot decode also
+skip live. The complete-file remux is the fallback when the live start fails. JSON
 `delivery` says which ran (`live` / `file`).
 
 HLS uses an append-only EVENT playlist: all advertised segments stay available until
@@ -263,7 +266,8 @@ a delivery path, not a codec miss. Default `cast_lan_proxy` Range-serves that
 url from the host when the upstream honours Range (video pass-through,
 `video/mp4`, real 206). No synthesized 206: an upstream without Range goes to
 the existing remux / live tier. MKV still follows ADR 0022 (`cast_flow` `-c
-copy` to MP4). This DMR already plays HEVC/4K/HDR from a LAN Range file or
-live HLS. A 720 H.264 remux is triage, not the default. Missing `cast_sender`
+copy` to MP4). HEVC/4K/HDR uses a LAN Range file; earlier successful HLS-TS starts
+do not establish sustained compatibility (ADR 0062). A 720 H.264 remux is triage, not
+the default. Missing `cast_sender`
 only blocks the mirror fallback. JSON `delivery` is `lan` when the proxy ran.
 Off (`cast_lan_proxy: false`) is debug only.

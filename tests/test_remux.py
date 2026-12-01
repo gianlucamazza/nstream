@@ -239,6 +239,8 @@ def test_remux_to_file_tags_hevc_hvc1(monkeypatch, tmp_path):
     )
     cmd = seen["cmd"]
     assert cmd[cmd.index("-tag:v") + 1] == "hvc1"
+    assert cmd[cmd.index("-c:v") + 1] == "copy"
+    assert cmd[cmd.index("-movflags") + 1] == "+faststart"
 
 
 def test_remux_to_file_does_not_hvc1_tag_when_probed_h264(monkeypatch, tmp_path):
@@ -1589,6 +1591,32 @@ def test_prefetch_honors_source_and_disk_refusals(monkeypatch, dual_layer):
     assert not remux.prefetch_live(
         _cfg(), "http://example.test", device="TV", audio_index=0, source_key="test"
     )
+
+
+@pytest.mark.parametrize("codec", ["hevc", "h265"])
+def test_hevc_ts_refusal_is_shared_before_any_live_resources(monkeypatch, codec):
+    monkeypatch.setattr(remux, "available", lambda: True)
+    monkeypatch.setattr(remux.bridge, "bridge_available", lambda: True)
+    monkeypatch.setattr(remux, "_probe_meta", lambda _: (Tracks(video_codec=codec), 1, 6000.0))
+    monkeypatch.setattr(remux, "live_refusal", lambda *a: pytest.fail("must refuse before disk"))
+    monkeypatch.setattr(remux, "reap_prefetch", lambda: pytest.fail("must preserve previous job"))
+    monkeypatch.setattr(
+        remux.serve, "spawn_detached", lambda *a, **k: pytest.fail("must not spawn HLS")
+    )
+    cfg = _cfg()
+    url = "https://example.test/SECRET"
+    assert "HEVC" in (remux.live_unavailable_reason(cfg, url, 1) or "")
+    assert not remux.live_feasible(cfg, url, 1)
+    assert not remux.prefetch_live(cfg, url, device="TV", audio_index=1, source_key="test")
+    assert remux.cast_live(cfg, "T", url, device="TV", audio_index=1) is None
+
+
+def test_h264_live_remains_eligible(monkeypatch):
+    monkeypatch.setattr(remux, "available", lambda: True)
+    monkeypatch.setattr(remux.bridge, "bridge_available", lambda: True)
+    monkeypatch.setattr(remux, "_probe_meta", lambda _: (Tracks(video_codec="h264"), 1, 6000.0))
+    monkeypatch.setattr(remux, "live_refusal", lambda *a: None)
+    assert remux.live_feasible(_cfg(), "https://example.test/video", 1)
 
 
 def _live_wiring(monkeypatch, *, writes_segments: bool):

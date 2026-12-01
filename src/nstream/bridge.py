@@ -329,15 +329,15 @@ def cast_load(
         {"kind": "paused",  "position": float, "tracks": list[int]}
         {"kind": "ended",   "position": float, "duration": float}
         {"kind": "failed",  "error": str, "message": str}
-        {"kind": "disconnected", "position": float, "duration": float}  # daemon EOF mid-cast
+        {"kind": "disconnected", "position": float, "duration": float}  # Cast control lost
 
     `tracks` is the receiver's confirmed active track ids (`activeTrackIds`) — for a
     side-loaded caption track it confirms the WebVTT was activated (ADR 0016); empty when the
     receiver doesn't report it. A `failed` with `error: "receiver_error"` is the receiver
     rejecting the media (codec/caption/invalid) mid- or pre-playback.
 
-    `disconnected` (daemon socket EOF after `started`, without an explicit end) means the
-    daemon died/restarted — playback on the receiver may well continue; it is not `ended`.
+    `disconnected` means Cast control was lost, either reported by the daemon or through
+    daemon socket EOF after `started`. It does not prove the daemon died or playback ended.
 
     `meta` accepts title/poster/subtitle/series_title/season/episode/content_type/current_time
     plus subtitle_url/subtitle_lang/subtitle_name (a side-loaded WebVTT caption track).

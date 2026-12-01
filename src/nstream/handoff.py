@@ -28,6 +28,28 @@ from .state import playback_session
 
 _READY_TIMEOUT = 240.0
 _STATE_TIMEOUT = 12.0
+_log = log.get_logger("handoff")
+
+
+def error_message(code: str) -> str:
+    messages = {
+        "source_not_ready": "il player di origine non ha ancora dati di riproduzione validi",
+        "source_unavailable": "il player di origine non è raggiungibile",
+        "session_changed": "la sessione è cambiata; aggiorna il pannello prima di riprovare",
+        "session_not_transferable": "mancano i dati necessari per trasferire questa sessione",
+        "target_busy": "la destinazione sta già riproducendo un contenuto",
+        "target_unavailable": "la destinazione non è raggiungibile",
+        "release_unavailable": "la stessa release non è disponibile sulla destinazione",
+        "edition_mismatch": "le durate dei due player non corrispondono",
+        "duration_unverified": "la durata del film non è verificabile",
+        "target_not_ready": "la destinazione non ha confermato posizione e stato richiesti",
+        "target_timeout": "la preparazione della destinazione ha superato il tempo disponibile",
+        "receiver_identity_unavailable": "non è possibile verificare l'identità del cast attuale",
+        "control_failed": "un player non ha confermato il comando richiesto",
+        "source_stop_failed": "il player di origine non ha confermato l'arresto",
+        "transfer_incomplete": "trasferimento incompleto; controlla lo stato dei due player",
+    }
+    return f"{messages.get(code, 'trasferimento non completato')} ({code})"
 
 
 class TransferError(Exception):
@@ -86,6 +108,9 @@ class Endpoint:
         bound = (current("cast") or {}).get("receiver_session_id")
         if bound is not None and bound != info.get("media_session_id"):
             raise TransferError("session_changed")
+        # Growing HLS playlists report -1: use the probed film runtime before validation.
+        if duration <= 0:
+            duration = cast_delivery.live_duration(self.session["device"])
         if not all(math.isfinite(v) and v >= 0 for v in (position, duration)):
             raise TransferError("source_not_ready")
         # Pin the physical receiver generation for this transaction; never expose its URL.
@@ -109,9 +134,7 @@ class Endpoint:
             raise TransferError("session_changed")
         return {
             "position": position,
-            "duration": duration
-            if duration > 0
-            else cast_delivery.live_duration(self.session["device"]),
+            "duration": duration,
             "player_state": player_state,
         }
 
@@ -373,11 +396,12 @@ def transfer(cfg: Config, identity: str, target: str, device: str | None = None)
         )
         if proc is not None and code != "transfer_incomplete":
             _rollback_worker(target, operation, proc, destination)
+        _log.warning("transfer failed target=%s error=%s", target, code)
         return {
             "ok": False,
             "action": "transfer",
             "error": code,
-            "message": "trasferimento non completato; controlla lo stato dei player",
+            "message": error_message(code),
         }
     finally:
         if read_fd is not None:

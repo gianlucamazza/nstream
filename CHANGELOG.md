@@ -7,6 +7,21 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.48.1] — 2026-12-01
+
+### Fixed
+
+- Keep HEVC out of Cast HLS MPEG-TS, which Google does not support; use the existing
+  complete MP4 remux with native video instead. Share the refusal across selection,
+  prefetch and delivery. Describe Cast control loss without claiming the daemon crashed.
+- Accept the unknown duration (-1) reported by growing HLS playlists during playback
+  transfer, using the probed film runtime before readiness validation. Show and log the
+  specific transfer error instead of a generic failure message.
+- Report the release's own subtitle track on the cast panel. With an embedded track in a
+  wanted language the speculative OpenSubtitles download no longer runs, so its miss
+  ("Non trovati") can't overwrite the track the TV is showing; it runs only if that
+  track is lost.
+
 ## [1.48.0] — 2026-11-15
 
 ### Added

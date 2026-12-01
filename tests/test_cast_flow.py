@@ -1269,6 +1269,58 @@ def test_live_failure_falls_back_to_the_complete_remux(monkeypatch, capsys):
     assert "avvio HLS non riuscito" in capsys.readouterr().err
 
 
+def test_hevc_uses_mp4_and_preserves_requested_release_audio_and_resume(monkeypatch, capsys):
+    stream: Stream = _STREAM_4K.copy()
+    seen = _wire(monkeypatch, _plan("remux", stream, audio_index=1))
+    monkeypatch.setattr(cast_flow.remux, "available", lambda: True)
+    monkeypatch.setattr(cast_flow.remux.bridge, "bridge_available", lambda: True)
+    monkeypatch.setattr(
+        cast_flow.remux, "_probe_meta",
+        lambda _: (tracks.Tracks(video_codec="hevc"), 1, 7147.0),
+    )  # fmt: skip
+    monkeypatch.setattr(cast_flow.remux.serve, "spawn_detached", _boom("must not start HEVC HLS"))
+    monkeypatch.setattr(cast_flow.mirror, "available", lambda: True)
+    monkeypatch.setattr(cast_flow.mirror, "cast_via_mirror", _boom("must preserve native video"))
+    monkeypatch.setattr(cast_flow.caster, "cast", _boom("must not cast original MKV"))
+    monkeypatch.setattr(
+        cast_flow.remux, "remux_for_cast",
+        lambda url, cfg, **k: seen.update(source=url, audio_index=k["audio_index"])
+        or "/tmp/out.mp4",
+    )  # fmt: skip
+    monkeypatch.setattr(
+        cast_flow.remux, "cast_file",
+        lambda cfg, title, path, **k: seen.update(path=path, start=k["start"]) or _ok(),
+    )  # fmt: skip
+    monkeypatch.setattr(cast_flow.subs, "align_local", lambda cfg, pick, *a, **k: pick)
+    out = _run(_opts(audio_lang="ita", quality=2160, mirror=False), stream, start=83.0)
+    assert out.delivery == "file" and out.started
+    assert out.stream is stream and out.audio_lang == "ita" and out.audio_verified
+    assert (seen["source"], seen["audio_index"], seen["path"], seen["start"]) == (
+        stream["url"],
+        1,
+        "/tmp/out.mp4",
+        83.0,
+    )
+    assert "HEVC non supportato in HLS MPEG-TS" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("reason", ["spazio disco insufficiente", "oltre il limite"])
+def test_hevc_does_not_bypass_complete_file_limits(monkeypatch, reason):
+    stream: Stream = _STREAM_4K.copy()
+    _wire(monkeypatch, _plan("remux", stream, audio_index=1))
+    monkeypatch.setattr(cast_flow.remux, "available", lambda: True)
+    monkeypatch.setattr(cast_flow.remux.bridge, "bridge_available", lambda: True)
+    monkeypatch.setattr(
+        cast_flow.remux, "_probe_meta",
+        lambda _: (tracks.Tracks(video_codec="hevc"), 1, 7147.0),
+    )  # fmt: skip
+    monkeypatch.setattr(cast_flow.remux, "refusal", lambda *a, **k: reason)
+    monkeypatch.setattr(cast_flow.remux, "remux_for_cast", _boom("must honor prepare limits"))
+    monkeypatch.setattr(cast_flow.mirror, "available", lambda: False)
+    with pytest.raises(cast_flow.CastRemuxInfeasible, match=reason):
+        _run(_opts(audio_lang="ita", quality=2160, mirror=False), stream)
+
+
 def test_live_failure_with_a_refused_complete_file_is_infeasible(monkeypatch):
     """The live tier bypassed a complete-file refusal (disk): if it then fails, the honest
     answer is remux_infeasible (ADR 0036), never a mute direct cast."""
@@ -1428,3 +1480,45 @@ def test_prefetch_next_prepares_the_live_producer(monkeypatch):
 def test_prefetch_next_never_raises(monkeypatch):
     monkeypatch.setattr(cast_flow.api, "streams", lambda *a: (_ for _ in ()).throw(RuntimeError()))
     cast_flow.prefetch_next(CFG, "series", "tt:2", "Show", _opts(), "10.0.0.5")
+
+
+def test_embedded_track_reports_found_and_skips_the_download(monkeypatch):
+    """2026-12-01: the release's own Italian track rode the live cast while the panel said
+    `Sottotitoli ! Non trovati` — the speculative OpenSubtitles fetch (no Italian there)
+    reported its own miss over the delivered track. With an embedded pick there is no
+    fetch at all, and the panel states what the TV shows."""
+    from nstream.tracks import Track, Tracks
+
+    stream: Stream = _STREAM.copy()
+    seen = _wire(monkeypatch, _plan("remux", stream, audio_index=1))
+    _live_on(monkeypatch)
+    monkeypatch.setattr(
+        cast_flow.tracks, "probe_tracks", lambda url: Tracks(subs=[Track(2, "ita", "subrip")])
+    )
+    monkeypatch.setattr(cast_flow.remux, "cast_live", lambda *a, **k: _ok(subs=True))
+    rows: list[tuple] = []
+    monkeypatch.setattr(
+        cast_flow.subs.ui, "activity", lambda key, text, state="working": rows.append((key, state))
+    )
+    out = _run(_opts(sub_mode="auto", sub_lang="ita"), stream)
+    assert out.sub_match == "embedded"
+    assert seen["subs"] == []
+    assert ("subs", "done") in rows
+
+
+def test_embedded_track_lost_falls_back_to_the_download(monkeypatch):
+    """The embedded pick is a plan, not a delivery: when neither the live tier nor the
+    remux extraction yields it, the subtitle fetch still runs (once)."""
+    from nstream.tracks import Track, Tracks
+
+    stream: Stream = _STREAM.copy()
+    seen = _wire(monkeypatch, _plan("remux", stream, audio_index=1))
+    monkeypatch.setattr(
+        cast_flow.tracks, "probe_tracks", lambda url: Tracks(subs=[Track(2, "ita", "subrip")])
+    )
+    monkeypatch.setattr(cast_flow.remux, "live_available", lambda cfg: False)
+    monkeypatch.setattr(cast_flow.remux, "live_unavailable_reason", lambda *a, **k: "off")
+    monkeypatch.setattr(cast_flow.remux, "remux_for_cast", lambda *a, **k: None)
+    monkeypatch.setattr(cast_flow.caster, "cast", lambda *a, **k: _ok())
+    _run(_opts(sub_mode="auto", sub_lang="ita"), stream)
+    assert seen["subs"] == [None]

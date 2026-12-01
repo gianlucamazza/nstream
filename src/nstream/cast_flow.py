@@ -689,29 +689,35 @@ def run_cast(
     check_cancelled()
     pending_subs: Future[subs.SubsPick] | None = None
     embedded_used = False  # an embedded text track rides the live cast (ADR 0042)
+    sub_context = copy_context()
+
+    def acquire_subs() -> subs.SubsPick:
+        return sub_context.run(
+            subs.auto_subs,
+            cfg,
+            typ,
+            video_id,
+            work_dir,
+            opts,
+            safety_sub_lang=safety_sub_lang,
+            video_url=chosen["url"],
+            filename=subs.stream_filename(chosen),
+        )
+
+    # ADR 0042: the release's own text track, when it has one in a wanted language. It then
+    # IS the plan, so no download races it — a speculative fetch used to report its own
+    # miss ("Non trovati") over the track the TV was showing. Fetched below only if lost.
+    embedded = (
+        _embedded_for(cfg, opts, chosen, safety_sub_lang)
+        if needs_remux and not use_mirror
+        else None
+    )
     if needs_remux and not use_mirror:
-        sub_context = copy_context()
-
-        def acquire_subs() -> subs.SubsPick:
-            return sub_context.run(
-                subs.auto_subs,
-                cfg,
-                typ,
-                video_id,
-                work_dir,
-                opts,
-                safety_sub_lang=safety_sub_lang,
-                video_url=chosen["url"],
-                filename=subs.stream_filename(chosen),
-            )
-
-        pending_subs = _SUBS_POOL.submit(acquire_subs)
+        if embedded is None:
+            pending_subs = _SUBS_POOL.submit(acquire_subs)
         subs_pick = subs.SubsPick()
     else:
-        subs_pick = subs.auto_subs(
-            cfg, typ, video_id, work_dir, opts, safety_sub_lang=safety_sub_lang,
-            video_url=chosen["url"], filename=subs.stream_filename(chosen),
-        )  # fmt: skip
+        subs_pick = acquire_subs()
         subs.report_safety_subs(subs_pick, safety_sub_lang)
     sub_paths = subs_pick.paths
     # Language of the fetched subtitle track (labels the side-loaded caption track on the TV).
@@ -740,7 +746,6 @@ def run_cast(
             # way `mirror_ok` is False here): honour the intent with an honest fallback notice.
             ui.message(MIRROR_UNAVAILABLE)
         live_delivery = None
-        embedded = _embedded_for(cfg, opts, chosen, safety_sub_lang) if needs_remux else None
         if needs_remux and remux.live_available(cfg):
             # ADR 0039: the TV starts on the first converted segments. ADR 0042: an embedded
             # text track in a wanted language rides as a rendition (the file's own track,
@@ -766,6 +771,7 @@ def run_cast(
                 subs_pick = subs.SubsPick(match="embedded", lang=embedded[1])
                 sub_paths, sub_lang, pending_subs = (), embedded[1], None
                 embedded_used = True
+                subs.report_embedded(embedded[1])
                 notices.emit(f"sottotitoli {embedded[1]} dal file")
             if live_delivery is None and st.full_refusal:
                 raise CastRemuxInfeasible(f"{st.full_refusal}; la diretta non è partita")
@@ -796,6 +802,9 @@ def run_cast(
             # the download, and the local alignment below still checks it.
             subs_pick = subs.SubsPick((extracted,), "embedded", lang=embedded[1])
             sub_paths, sub_lang, pending_subs = subs_pick.paths, subs_pick.lang, None
+            subs.report_embedded(embedded[1])
+        elif embedded and not embedded_used:  # the planned track was lost: download instead
+            pending_subs = _SUBS_POOL.submit(acquire_subs)
         if pending_subs is not None:  # fetched while the remux ran
             subs_pick = pending_subs.result()
             subs.report_safety_subs(subs_pick, safety_sub_lang)

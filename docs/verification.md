@@ -54,6 +54,53 @@ start at zero, resume, seeks within and beyond produced segments, subtitles, pau
 and serving after headless return. Keep production HLS castbridge-only until all pass.
 At this check, castbridge was unavailable through override, PATH and historical discovery.
 
+## HEVC/MP4 receiver acceptance (2026-11-15, ADR 0062)
+
+On the Philips 43PUS9235/12, cached media from the interrupted release was rewrapped
+without re-encoding: HEVC Main10 3840×1608, HDR10 PQ/BT.2020 and Italian AAC, in a
+complete `hvc1`/`faststart` MP4 served over the host LAN Range server via castbridge.
+Two 310-second passes ended with native `endReason: finished`. Independent receiver
+polls observed positions beyond 300 seconds on the first pass and 299.9 seconds on
+the second. The user confirmed regular picture and audio during the short test.
+
+The longer 1,250-second sample uses the same cached release. Pause and resume were
+confirmed as PAUSED/PLAYING; two seeks to 98.9 and 68.9 seconds were confirmed at
+those positions. The run ended normally after 1,276 seconds of observation, with
+direct receiver progress last observed at 1,238.4 seconds and a matching native
+`endReason: finished`: the 20-minute transport stability check passed.
+
+The initial samples are not a valid lip-sync gate: the user reported audio leading
+picture by 1–2 seconds during the long run. Their concat-demuxer preparation inserted
+119 AAC timestamp gaps over 1 ms, totalling 3.696 seconds. Comparing matching audio
+and video packet timestamps alone missed this cumulative gap issue. The production
+remux reads the original source directly and does not use this concatenation step.
+For cached continuous TS segments, use the physical `concat:` protocol and the TS
+demuxer instead of rebasing each file with the concat demuxer. The rebuilt 1,250-second
+sample has zero AAC gaps over 1 ms (maximum packet step 0.021334 seconds).
+[FFmpeg documents this concat-demuxer limitation](https://ffmpeg.org/ffmpeg-formats.html#concat).
+
+Reloading the initial MP4 at 1,050 seconds restored lip sync; a subsequent single
+30-second backward seek remained synchronized, both confirmed by the user. No audio
+offset was applied. The transient-seek hypothesis is unproven; do not introduce a
+global audio delay from this experiment. The user confirmed synchronized picture
+and audio on the rebuilt continuous sample, loaded at 900 seconds. It ended normally
+after 353 seconds of observation, last observed at 1,234.5 seconds. Diagnostic servers
+and generated MP4 samples were reclaimed after completion; original cached TS media
+and playback history were preserved.
+
+At approximately 14 minutes, a decoded audio-envelope comparison against the original
+source placed the cached audio within 3 ms of its timestamp (correlation 0.979);
+250 matching source/cached video packets retained identical presentation timestamps.
+These comparisons validate source-to-TS timing, not visible receiver lip sync.
+
+The daemon's cached position did not advance during the first short test; its final
+event retained the initial position. Direct receiver polls, rather than that cache,
+provide the progress evidence. After natural end, catt reported UNKNOWN while the
+matching native media session explicitly reported finished. Neither an initial
+PLAYING state nor a disconnected control channel alone establishes stable playback
+or the receiver's internal crash cause. HDR metadata preservation does not verify
+the TV's displayed HDR mode.
+
 ## Cast control lifetime
 
 `uv run python scripts/check-cast-lifecycle.py` requires FFmpeg and generates private

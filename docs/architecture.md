@@ -128,7 +128,8 @@ cast_flow.run_cast                       ← decides `advance` (ADR 0029), once,
 `remux.live_requirement_refusal` checks local HLS requirements without network or disk
 writes (also used by `doctor`). `remux.live_unavailable_reason` adds source and disk
 eligibility for selection, prefetch and delivery. Complete-file progress records processing
-metrics independently of the link-throughput store (ADR 0052).
+metrics independently of the link-throughput store (ADR 0052). HEVC skips the MPEG-TS live
+producer and uses compatible MP4 delivery instead (ADR 0062); H.264 remains eligible.
 
 Cast lifecycle (ADR 0056): native `endReason` distinguishes completion, stop, replacement
 and transport loss. `bridge` normalizes it, `cast_delivery` preserves it and `cast_flow`

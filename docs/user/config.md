@@ -98,7 +98,7 @@ primary audio → try next source or play fallback with primary-language safety 
 | `cast_receiver_app_id` | str | `""` | Custom Cast application id (ADR 0013). Empty keeps `CC1AD845`. **castbridge only** — catt cannot launch an arbitrary id and stays on the Default Media Receiver (`receiver_app_ignored`, ADR 0045). |
 | `cast_mode` | enum | `dmr` | `dmr` \| `mirror` |
 | `cast_remux` | bool | `true` | Tier-2 host remux for Dolby/DTS (ADR 0005) |
-| `cast_live` | bool | `true` | Tier-2 as a live HLS-TS playlist: starts in seconds, stereo AAC (ADR 0039); `false` = complete-file remux only |
+| `cast_live` | bool | `true` | Eligible Tier-2 sources as live HLS-TS: starts in seconds, stereo AAC (ADR 0039); HEVC uses complete MP4 (ADR 0062); `false` = complete-file remux only |
 | `cast_lan_proxy` | bool | `true` | Range-serve a remote debrid url from the host LAN when the upstream honours Range (ADR 0045 Phase 1). Video stays native. No Range / unknown length → remux or live, never a synthesized 206. `false` = old WAN-direct (debug) |
 | `cast_audio_codec` | str | `aac` | Remux target audio |
 | `cast_remux_max_resolution` | int | `1080` | Cap **remuxed** picks only; `0` = no cap; bounds 0–4320 |

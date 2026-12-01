@@ -306,3 +306,70 @@ def test_torrent_pack_hash_alone_does_not_identify_a_media_file():
     assert not playback_session.transferable(
         {"type": "series", "video_id": "tt1:1:1", "release": {"info_hash": "a" * 40}}
     )
+
+
+@pytest.mark.parametrize("reported,expected", [(-1, 6967), (0, 6967), (6967, 6967)])
+def test_growing_hls_uses_probed_runtime_before_readiness_validation(
+    monkeypatch, reported, expected
+):
+    record = {"session_id": "same", "device": "TV", "title": "Movie", "receiver_session_id": 2}
+    monkeypatch.setattr(handoff, "current", lambda _: record)
+    monkeypatch.setattr(
+        handoff.caster,
+        "receiver_info",
+        lambda _: {
+            "player_state": "PLAYING",
+            "current_time": 2310,
+            "duration": reported,
+            "media_session_id": 2,
+            "session_id": "receiver",
+            "app_id": "app",
+            "content_id": "private-playlist",
+            "media_metadata": {"title": "Movie"},
+        },
+    )
+    calls = []
+    monkeypatch.setattr(
+        handoff.cast_delivery, "live_duration", lambda device: calls.append(device) or 6967
+    )
+    assert handoff.Endpoint("cast", record).snapshot() == {
+        "position": 2310,
+        "duration": expected,
+        "player_state": "PLAYING",
+    }
+    assert calls == (["TV"] if reported <= 0 else [])
+
+
+@pytest.mark.parametrize(
+    "position,duration,fallback",
+    [
+        (-1, -1, 6967),
+        (float("nan"), -1, 6967),
+        (1, float("inf"), 6967),
+        (1, -1, float("nan")),
+        (1, -1, -1),
+    ],
+)
+def test_hls_fallback_does_not_accept_invalid_telemetry(monkeypatch, position, duration, fallback):
+    record = {"session_id": "same", "device": "TV", "title": "Movie"}
+    monkeypatch.setattr(handoff, "current", lambda _: record)
+    monkeypatch.setattr(
+        handoff.caster,
+        "receiver_info",
+        lambda _: {"player_state": "PLAYING", "current_time": position, "duration": duration},
+    )
+    monkeypatch.setattr(handoff.cast_delivery, "live_duration", lambda _: fallback)
+    with pytest.raises(handoff.TransferError, match="source_not_ready"):
+        handoff.Endpoint("cast", record).snapshot()
+
+
+def test_transfer_failure_reports_specific_reason_without_source_url(monkeypatch):
+    monkeypatch.setattr(
+        handoff,
+        "source",
+        lambda _: (_ for _ in ()).throw(handoff.TransferError("source_not_ready")),
+    )
+    result = handoff.transfer(Config(), "missing", "local")
+    assert result["error"] == "source_not_ready"
+    assert "source_not_ready" in result["message"]
+    assert "dati di riproduzione" in result["message"]

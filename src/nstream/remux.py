@@ -1,8 +1,8 @@
 """Tier-2 cast delivery: native-fidelity casting of titles whose audio the Chromecast
 Default Media Receiver can't decode (AC-3/E-AC-3/DTS/TrueHD → silent on the DMR).
 
-The preferred Tier-2 delivery is growing HLS-TS (ADR 0039), with original video and AAC
-stereo, via castbridge. When its requirements or receiver checks fail, prepare a complete,
+The preferred Tier-2 delivery is growing HLS-TS (ADR 0039), with eligible video and AAC
+stereo, via castbridge. HEVC skips MPEG-TS (ADR 0062). When live cannot run, prepare a complete,
 Range-served MP4 (video copy, channel-aware AAC) before playback. A growing ordinary MP4
 is not a substitute for HLS. The complete-file fallback costs a full download and remux;
 the selector prefers directly playable releases where possible.
@@ -1073,16 +1073,16 @@ def _cast_file_via_bridge(
         ui.cast_live(device, follow=True)
 
     def disconnect(pos: float) -> None:
-        # The daemon died mid-cast (socket EOF without an explicit end) — NOT a
-        # playback end: the TV is still fetching from our Range server. Stop
+        # Cast control was lost mid-cast — NOT a confirmed playback end: the TV
+        # may still be fetching from our Range server. Stop
         # following but leave the server up and the temp file on disk so playback
         # isn't cut from under the receiver; the next run's `_gc_stale` (or
         # `--stop`) reclaims the file. Honest limit: the server is an in-process
         # daemon thread, so it still dies when this nstream process exits — the
         # least-harmful option without re-architecting (vs. tearing it down NOW).
-        _log.warning("daemon castbridge disconnesso a metà cast (pos=%.0fs)", pos)
+        _log.warning("collegamento Cast perso a metà cast (pos=%.0fs)", pos)
         notices.emit(
-            "daemon castbridge disconnesso; la riproduzione sul TV "
+            "collegamento Cast perso; la riproduzione sul TV "
             "potrebbe interrompersi all'uscita di nstream",
         )
 
@@ -1287,7 +1287,7 @@ def live_refusal(size_gb: float, duration: float) -> str | None:
 
 def live_feasible(cfg: Config, url: str, size_gb: float) -> bool:
     """Whether a live start can be attempted for `url` (decision time, ADR 0036): config,
-    tools, retained-output disk budget, and not a dual-layer DV source (ADR 0044).
+    tools, retained-output disk budget, no dual-layer DV (ADR 0044) or HEVC in TS (ADR 0062).
     The probe is the memoized one the vetting already ran."""
     return live_unavailable_reason(cfg, url, size_gb) is None
 
@@ -1297,9 +1297,11 @@ def live_unavailable_reason(cfg: Config, url: str, size_gb: float) -> str | None
     why = live_requirement_refusal(cfg)
     if why:
         return why
-    _t, n_video, duration = _probe_meta(url)
+    t, n_video, duration = _probe_meta(url)
     if n_video >= 2:
         return "Dolby Vision dual-layer non compatibile con HLS su questo ricevitore"
+    if t.video_codec in ("hevc", "h265"):
+        return "HEVC non supportato in HLS MPEG-TS su Cast; serve un remux MP4"
     return live_refusal(size_gb, duration)
 
 
@@ -1600,7 +1602,7 @@ def cast_live(
         )
 
     def disconnected(pos: float) -> None:
-        _log.warning("daemon castbridge disconnesso a metà cast live (pos=%.0fs)", pos)
+        _log.warning("collegamento Cast perso a metà cast live (pos=%.0fs)", pos)
 
     out: cast_delivery.BridgeOutcome | None = None
     try:

@@ -18,7 +18,7 @@ fixtures may live under `NNNN-phase*/` next to the ADR (pattern: ADR 0020).
 | Theme                         | ADRs                                  |
 | ----------------------------- | ------------------------------------- |
 | Debrid / backends             | 0001–0004                             |
-| Cast delivery & discovery     | 0005–0013, 0015–0017, 0022–0023, 0031, 0035, 0039, 0044–0045, 0050 |
+| Cast delivery & discovery     | 0005–0013, 0015–0017, 0022–0023, 0031, 0035, 0039, 0044–0045, 0050, 0062 |
 | Selection / sources / privacy | 0014, 0021, 0024–0030, 0032, 0047, 0051 |
 | Subtitles                     | 0012, 0018–0020                       |
 | Series / UX structure         | 0009, 0029, 0046–0049                 |
@@ -92,6 +92,7 @@ fixtures may live under `NNNN-phase*/` next to the ADR (pattern: ADR 0020).
 
 | [0060](0060-transactional-playback-transfer.md) | Transactional playback transfer with independently owned destination | Accepted | 2026-11-15 |
 | [0061](0061-reconcile-detached-cast-completion.md) | Reconcile detached cast completion from bound daemon snapshots | Accepted | 2026-11-15 |
+| [0062](0062-hevc-cast-mp4-instead-of-mpegts.md) | Keep HEVC out of Cast HLS MPEG-TS | Accepted | 2026-11-15 |
 
 New ADR: copy [`0000-template.md`](0000-template.md), take the next number, add a row above,
 and update [docs/roadmap.md](../roadmap.md) if Status is Proposed.

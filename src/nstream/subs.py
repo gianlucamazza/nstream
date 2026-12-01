@@ -58,6 +58,12 @@ def report_safety_subs(pick: SubsPick, lang: str | None) -> None:
         notices.emit(f"sottotitoli {lang} attivati")
 
 
+def report_embedded(lang: str) -> None:
+    """The release's own text track was adopted (ADR 0042): state it on the panel row, which
+    `auto_subs` — never run for this pick — would otherwise leave untold."""
+    ui.activity("subs", f"Trovati · {languages.name(lang)} · dal file", state="done")
+
+
 def report_unverified(pick: SubsPick, *, hint: str) -> None:
     """Say when the delivered track is a language guess (`match == "lang"`): neither hash-
     matched nor aligned to the audio, so it may run early or late. Called once the final
