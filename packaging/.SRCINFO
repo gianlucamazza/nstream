@@ -21,6 +21,6 @@ pkgbase = nstream
 	optdepends = torrserver-bin: local P2P playback without a debrid provider (AUR)
 	optdepends = libva-utils: GPU decode detection (vainfo) for hardware-aware stream ranking
 	source = nstream-1.51.0.tar.gz::https://github.com/gianlucamazza/nstream/archive/refs/tags/v1.51.0.tar.gz
-	sha256sums = SKIP
+	sha256sums = fcfe1d5d74e0146cee32c8f9ab5f63523b79f6e3ed3d63b08d95a4cf838d61dc
 
 pkgname = nstream
