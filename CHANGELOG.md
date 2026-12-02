@@ -7,6 +7,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [1.51.0] — 2026-12-02
+
 ### Changed
 
 - `--json` commands run in the session owner (ADR 0064, third stage): the command line
