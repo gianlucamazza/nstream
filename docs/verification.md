@@ -101,6 +101,18 @@ PLAYING state nor a disconnected control channel alone establishes stable playba
 or the receiver's internal crash cause. HDR metadata preservation does not verify
 the TV's displayed HDR mode.
 
+## Headless cast through the session owner (2026-12-02, ADR 0064)
+
+On the Philips 43PUS9235/12, `nstream --json --cast` (live HLS, embedded Italian subtitles)
+ran as a job in the session owner, started by `systemd-run` as its own transient unit with
+`KillMode=process`. The owner exited after its 30-second idle window (unit `inactive/dead`)
+while the detached `serve` kept running; the receiver stayed PLAYING with the position
+advancing (74.1 → 83.2 s across the check) and the subtitle track active. `--status`,
+`--pause`, `--resume`, `--seek-by +30` and `--seek-by -20` each started a fresh owner and
+were applied (positions 124.4 → 157.8 → 141.7 s); `--stop` ended the cast and saved 149.5 s.
+Not covered here: picture, audio and subtitle sync were not judged by a viewer, and a cast
+started from the TUI still dies with its terminal (the TUI is not yet an owner client).
+
 ## Cast control lifetime
 
 `uv run python scripts/check-cast-lifecycle.py` requires FFmpeg and generates private

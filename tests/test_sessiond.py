@@ -398,3 +398,23 @@ def test_an_owner_on_its_way_out_leaves_its_successor_socket_alone(tmp_path, mon
     new.stop()
     thread.join(2)
     assert not os.path.exists(path)  # and each owner removes its own file
+
+
+def test_a_long_silent_job_is_never_sent_twice(owner, cfg_ok, monkeypatch):
+    """TV gate 2026-12-02: `--seek-by` on a live cast stayed silent past the client's
+    answer timeout and was reported `owner_unavailable` (and could have run twice). The
+    owner acknowledges a job before running it; after that the client only waits."""
+    from nstream import headless
+
+    monkeypatch.setattr(session_client, "_REQUEST_TIMEOUT_S", 0.2)
+    runs = []
+
+    def run(cfg, args, opts):
+        runs.append(1)
+        threading.Event().wait(0.8)  # silent for longer than the answer timeout
+        headless._emit_json({"ok": True})
+        return 0
+
+    monkeypatch.setattr(headless, "run", run)
+    code, out = _relay(_job(status=True))
+    assert code == 0 and out["json"] == [{"ok": True}] and runs == [1]

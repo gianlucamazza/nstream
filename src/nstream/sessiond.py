@@ -354,6 +354,9 @@ class Owner:
         job = _Job(self, client, ident, bool(parsed[1].get("interactive")))
         with self._jobs_lock:
             self._jobs[(id(client), ident)] = job
+        # Acknowledge before running: from here the client must never send the job again,
+        # however long it stays silent (a seek that reloads the playlist takes seconds).
+        self._send(client, {"event": "started", "job": ident})
         util.context_thread(self._run_job, job, payload, name="nstream-job").start()
 
     def _run_job(self, job: _Job, payload: dict) -> None:

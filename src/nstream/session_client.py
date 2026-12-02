@@ -248,7 +248,7 @@ def run_job(
                 raise OwnerUnavailable("owner did not answer")
             if first.get("id") == ident and first.get("error") == "owner_retiring":
                 raise OwnerUnavailable("owner is retiring")
-            break
+            break  # accepted (`started`) or refused for good: either way, never resent
         except OwnerUnavailable:
             if client is not None:
                 client.close()

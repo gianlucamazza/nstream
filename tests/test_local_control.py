@@ -5,6 +5,7 @@ import os
 import shutil
 import socket
 import threading
+import time
 import wave
 
 import pytest
@@ -91,6 +92,11 @@ def test_real_mpv_presence_pause_seek_quit_without_history(tmp_path):
         assert snapshot["player_state"] == "PAUSED"
         assert snapshot["duration"] == pytest.approx(30, abs=0.1)
         local_control.command(session, ["seek", 10, "absolute+exact"])
+        # mpv acknowledges a seek before performing it: wait for the position, do not
+        # read it once (a single read returned 0.0 about one run in eight).
+        deadline = time.monotonic() + 5
+        while local_control.snapshot(session)["position"] < 9.5 and time.monotonic() < deadline:
+            time.sleep(0.05)
         assert local_control.snapshot(session)["position"] == pytest.approx(10, abs=0.5)
         local_control.command(session, ["set_property", "pause", False])
         assert local_control.snapshot(session)["player_state"] == "PLAYING"

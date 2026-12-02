@@ -110,6 +110,11 @@ Malformed input exits 2. EOF, Ctrl-C or closed stdout ends only observation, wit
 STOP, media LOAD, delivery cleanup or ownership transfer. A client reconnects by starting
 a new watcher and consumes its fresh initial snapshot; sequence numbers are per process.
 
+Every `--json` command except `--watch` runs in the per-user session owner (ADR 0064); the
+command line prints what it emits, and killing that process does not stop the command. When
+the owner cannot be reached the result is `ok:false, error:"owner_unavailable"` (exit 1);
+there is no in-process fallback. `--doctor` reports whether an owner is running.
+
 For lifecycle commands append `--session-id ID` from the displayed snapshot (`--device IP`
 is an optional extra check on a cast; the id alone names the session, cast or local).
 An absent/replaced session or mismatched device returns `ok:false, error:"session_changed"`
